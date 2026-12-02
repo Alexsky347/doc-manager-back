@@ -90,15 +90,15 @@ quarkus:
 grpc-file:
   rustfs:
     url: ${RUSTFS_URL:http://localhost:9010}
-    access-key: ${RUSTFS_ACCESS_KEY}
-    secret-key: ${RUSTFS_SECRET_KEY}
+    access-key: ${RUSTFS_ACCESS_KEY:}  # required (validated at start-up)
+    secret-key: ${RUSTFS_SECRET_KEY:}  # required (validated at start-up)
     bucket: ${RUSTFS_BUCKET:file-uploads}
     # Address the browser uses for presigned URLs, when it differs from url (e.g. behind an ingress)
     public-url: ${RUSTFS_PUBLIC_URL:}
     presigned-url-expiry: ${RUSTFS_PRESIGNED_EXPIRY:3600}  # 1 hour in seconds
     max-upload-size: ${MAX_UPLOAD_SIZE:5368709120}  # 5 GiB
     # Create the bucket and import objects missing from the database at start-up
-    init-at-start: true
+    init-at-start: ${STORAGE_INIT_AT_START:true}
   files:
     # Files stay in the trash this long before being deleted for good
     trash-retention: ${TRASH_RETENTION:P30D}
