@@ -1,9 +1,12 @@
 package com.document.manager.backend.grpc.config;
 
 import io.smallrye.config.ConfigMapping;
+import io.smallrye.config.WithDefault;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 
+import java.util.Optional;
 import java.util.OptionalInt;
 
 @ConfigMapping(prefix = "grpc-file")
@@ -12,8 +15,17 @@ public interface GrpcConfig {
   Rustfs rustfs();
 
   interface Rustfs {
+    /**
+     * S3 endpoint as reached by the backend.
+     */
     @NotBlank
     String url();
+
+    /**
+     * S3 endpoint as reached by the browser, used in presigned URLs. Defaults to {@link #url()}:
+     * the frontends proxy /file-uploads to that same address, keeping its Host header.
+     */
+    Optional<String> publicUrl();
 
     @NotBlank
     String accessKey();
@@ -28,5 +40,12 @@ public interface GrpcConfig {
      * Presigned URL expiry duration in seconds. Defaults to 3600 (1 hour).
      */
     OptionalInt presignedUrlExpiry();
+
+    /**
+     * Largest accepted upload, in bytes. Defaults to 5 GiB (S3 single PUT limit).
+     */
+    @Positive
+    @WithDefault("5368709120")
+    long maxUploadSize();
   }
 }

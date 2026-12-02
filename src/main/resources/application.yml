@@ -58,6 +58,22 @@ quarkus:
     console:
       level: ${LOG_LEVEL:INFO}
 
+  # S3 client (Quarkus amazon-services) pointed at RustFS
+  s3:
+    endpoint-override: ${grpc-file.rustfs.url}
+    path-style-access: true
+    aws:
+      region: us-east-1
+      credentials:
+        type: static
+        static-provider:
+          access-key-id: ${grpc-file.rustfs.access-key}
+          secret-access-key: ${grpc-file.rustfs.secret-key}
+    sync-client:
+      type: url
+    devservices:
+      enabled: false
+
   # OIDC configuration for Keycloak
   oidc:
     auth-server-url: ${OIDC_AUTH_SERVER_URL:http://localhost:8090/realms/doc-manager-realme}
@@ -75,4 +91,7 @@ grpc-file:
     access-key: ${RUSTFS_ACCESS_KEY}
     secret-key: ${RUSTFS_SECRET_KEY}
     bucket: ${RUSTFS_BUCKET:file-uploads}
+    # Address the browser uses for presigned URLs, when it differs from url (e.g. behind an ingress)
+    public-url: ${RUSTFS_PUBLIC_URL:}
     presigned-url-expiry: ${RUSTFS_PRESIGNED_EXPIRY:3600}  # 1 hour in seconds
+    max-upload-size: ${MAX_UPLOAD_SIZE:5368709120}  # 5 GiB

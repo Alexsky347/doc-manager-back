@@ -12,6 +12,7 @@ repositories {
 dependencies {
     // Quarkus BOM for dependency management
     implementation enforcedPlatform("${quarkusPlatformGroupId}:${quarkusPlatformArtifactId}:${quarkusPlatformVersion}")
+    implementation enforcedPlatform("${quarkusPlatformGroupId}:quarkus-amazon-services-bom:${quarkusPlatformVersion}")
 
     // Core Quarkus dependencies
     implementation 'io.quarkus:quarkus-config-yaml'
@@ -27,8 +28,10 @@ dependencies {
 
     // Utility dependencies
     implementation 'org.projectlombok:lombok:1.18.42'
-    // MinIO SDK used as a generic S3 client — compatible with RustFS (S3-compatible storage)
-    implementation 'io.minio:minio:8.6.0'
+    implementation 'org.apache.commons:commons-lang3'
+    // S3 client for RustFS (any S3-compatible storage), native-image friendly
+    implementation 'io.quarkiverse.amazonservices:quarkus-amazon-s3'
+    implementation 'software.amazon.awssdk:url-connection-client'
 
     // Test dependencies
     testImplementation 'io.quarkus:quarkus-junit5'
