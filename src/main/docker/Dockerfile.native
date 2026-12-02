@@ -1,27 +1,31 @@
 ####
-# This Dockerfile is used in order to build a container that runs the Quarkus application in native (no JVM) mode.
+# Backend compiled to a native executable (GraalVM / Mandrel): starts in
+# milliseconds and uses a fraction of the JVM memory, at the cost of a long
+# build (several minutes, ~6 GB of RAM). The build runs inside the image.
 #
-# Before building the container image run:
+# Known limitation: the image builds, but the MinIO Java client fails at start-up
+# (it relies on reflection: "BucketExistsArgs must have no argument constructor").
+# Replacing it with the Quarkus S3 extension, which supports native, fixes it.
 #
-# ./gradlew build -Dquarkus.native.enabled=true
-#
-# Then, build the image with:
-#
-# docker build -f src/main/docker/Dockerfile.native -t quarkus/document-manager-backend .
-#
-# Then run the container using:
-#
-# docker run -i --rm -p 8080:8080 quarkus/document-manager-backend
-#
-# The ` registry.access.redhat.com/ubi9/ubi-minimal:9.5` base image is based on UBI 9.
-# To use UBI 8, switch to `quay.io/ubi8/ubi-minimal:8.10`.
+#   podman build -f src/main/docker/Dockerfile.native -t doc-manager-backend:native .
+#   BACKEND_DOCKERFILE=Dockerfile.native ./dev.sh full
 ###
-FROM registry.access.redhat.com/ubi9/ubi-minimal:9.5
+
+FROM quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:25.0.5.1-Final-java25 AS build
+WORKDIR /project
+COPY --chown=quarkus:quarkus gradlew settings.gradle build.gradle gradle.properties ./
+COPY --chown=quarkus:quarkus gradle gradle
+RUN ./gradlew --no-daemon dependencies > /dev/null
+COPY --chown=quarkus:quarkus src src
+RUN ./gradlew --no-daemon build -x test -Dquarkus.native.enabled=true -Dquarkus.package.jar.enabled=false
+
+# Minimal UBI 9 image tuned for Quarkus native executables
+FROM quay.io/quarkus/ubi9-quarkus-micro-image:2.0
 WORKDIR /work/
 RUN chown 1001 /work \
     && chmod "g+rwX" /work \
     && chown 1001:root /work
-COPY --chown=1001:root --chmod=0755 build/*-runner /work/application
+COPY --from=build --chown=1001:root --chmod=0755 /project/build/*-runner /work/application
 
 EXPOSE 8080
 USER 1001

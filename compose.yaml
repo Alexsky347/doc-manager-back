@@ -1,0 +1,102 @@
+# Local infrastructure: PostgreSQL, Keycloak, RustFS and Envoy (gRPC-web).
+# The backend runs on the host with `./gradlew quarkusDev`.
+#
+#   cp .env.example .env    # or ./dev.sh init, which generates random secrets
+#   podman compose up -d     # or docker compose up -d
+#
+# To run the whole stack in containers (backend + frontend), see compose.full.yaml.
+
+name: doc-manager
+
+services:
+  postgres:
+    image: docker.io/library/postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: postgres
+      APP_DB_NAME: ${APP_DB_NAME:-doc_manager}
+      KEYCLOAK_DB_NAME: ${KEYCLOAK_DB_NAME:-keycloak}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./src/main/docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: start-dev --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/${KEYCLOAK_DB_NAME:-keycloak}
+      KC_DB_USERNAME: ${POSTGRES_USER}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Tokens always carry this issuer, whether Keycloak is reached from the browser
+      # or from another container; back-channel URLs (JWKS...) follow the request host.
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8090}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      # Placeholders resolved in realm-export.json at import time
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?set DEMO_USER_PASSWORD in .env}
+    ports:
+      - "8090:8080"
+    volumes:
+      - ./src/main/docker/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro,z
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The image has no curl: talk HTTP to the management port by hand
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  rustfs:
+    image: docker.io/rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?set RUSTFS_ACCESS_KEY in .env}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?set RUSTFS_SECRET_KEY in .env}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+    ports:
+      - "9010:9000" # S3 API
+      - "9011:9001" # web console
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9000/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Translates gRPC-web (browser) into native gRPC for the backend
+  envoy:
+    image: docker.io/envoyproxy/envoy:v1.40.2
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - sed "s/__BACKEND_HOST__/$${BACKEND_HOST}/" /etc/envoy/envoy.yaml.tmpl > /tmp/envoy.yaml && exec envoy -c /tmp/envoy.yaml
+    environment:
+      # host.docker.internal = the backend started with quarkusDev on the host
+      BACKEND_HOST: host.docker.internal
+    ports:
+      - "8081:8081"
+    volumes:
+      - ./src/main/docker/envoy/envoy.yaml.tmpl:/etc/envoy/envoy.yaml.tmpl:ro,z
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  postgres_data:
+  rustfs_data:
