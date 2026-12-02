@@ -39,10 +39,10 @@ services:
       context: ${FRONT_DIR:-../doc-manager-front}
       dockerfile: docker/Dockerfile
       args:
+        VITE_KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8090}
         VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM:-doc-manager-realme}
         VITE_KEYCLOAK_CLIENT_ID: ${FRONT_CLIENT_ID:-doc-manager-front}
     environment:
-      KEYCLOAK_UPSTREAM: http://keycloak:8080
       ENVOY_UPSTREAM: http://envoy:8081
       STORAGE_UPSTREAM: http://rustfs:9000
     ports:
