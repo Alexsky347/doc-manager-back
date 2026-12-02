@@ -1,4 +1,6 @@
 version: 2
+# Minor and patch updates are grouped into one PR per ecosystem;
+# major updates still get their own PR (they usually need code changes).
 updates:
   - package-ecosystem: "gradle"
     directory: "/"
@@ -6,3 +8,33 @@ updates:
       interval: "weekly"
     target-branch: "main"
     open-pull-requests-limit: 10
+    groups:
+      gradle-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "docker"
+    directory: "/src/main/docker"
+    schedule:
+      interval: "weekly"
+    target-branch: "main"
+    groups:
+      docker-images:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    target-branch: "main"
+    groups:
+      compose-images:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    target-branch: "main"
+    groups:
+      github-actions:
+        patterns: ["*"]

@@ -1,14 +1,9 @@
-.git
-.idea
-build/tmp
-build/reports
-build/resources/test
-**/test
-**/docs
-**/logs
-src
-src/main/resources/application-dev.properties
-!build/*-runner
-!build/*-runner.jar
-!build/lib/*
-!build/quarkus-app/*
+# Images build from sources (multi-stage): send only what Gradle needs
+*
+!gradlew
+!gradle/
+!settings.gradle
+!build.gradle
+!gradle.properties
+!src/main/
+src/main/docker/

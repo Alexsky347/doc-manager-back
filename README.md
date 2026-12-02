@@ -1,54 +1,59 @@
 # gRPC File Management Backend
 
-A Java/Quarkus backend for secure file management using gRPC and MinIO. Supports file upload, download, listing, search, filtering, pagination, and statistics. Designed for integration with modern web or mobile frontends.
+A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3-compatible). Supports file upload, listing, search, filtering, pagination, and statistics. Designed for integration with modern web or mobile frontends.
 
 ## Features
-- User-based file storage (MinIO/S3 compatible)
+- User-based file storage (RustFS, any S3-compatible storage works)
 - gRPC API for file operations:
-  - Upload, download, delete, rename
+  - Upload, delete, rename
   - List files with search, filter, pagination, and cursor
   - File statistics (counts by type, search-aware)
-- Docker Compose for local development (MinIO, Keycloak, Vault)
-- Production-ready Quarkus configuration
+- One Compose file for the local environment (PostgreSQL, Keycloak, RustFS, Envoy)
+- JVM or native (GraalVM/Mandrel) container images, built from sources
 - Error handling and security roles
 
 ## Prerequisites
-- Java 21+
-- Docker & Docker Compose
-- [Quarkus CLI](https://quarkus.io/guides/cli-tooling) (optional, for dev)
+- Podman (or Docker) with Compose
+- Java 25 to run `./gradlew` on the host (optional: the images build inside containers)
 - [grpcurl](https://github.com/fullstorydev/grpcurl) or compatible gRPC client for testing
 
 ## Setup & Running
 
-### 1. Clone the repository
+### 1. Configuration
 ```sh
-git clone <your-repo-url>
-cd grpc
+./dev.sh init   # creates .env with random secrets (git-ignored)
+```
+Every setting is read from `.env`, see `.env.example`. The realm import creates a `demo` user (role `user`) whose password is `DEMO_USER_PASSWORD`.
+
+### 2a. Infrastructure in containers, backend on the host (development)
+```sh
+./dev.sh up            # PostgreSQL, Keycloak, RustFS, Envoy
+./gradlew quarkusDev   # reads .env too
 ```
 
-### 2. Start dependencies (MinIO, Keycloak, Vault)
+### 2b. Whole stack in containers
+Needs `../doc-manager-front` next to this repository.
 ```sh
-cd src/main/docker
-# Start MinIO, Keycloak, Vault (edit compose files as needed)
-docker-compose -f docker-compose.minio.yml up -d
+./dev.sh full                                   # JVM image
+BACKEND_DOCKERFILE=Dockerfile.native ./dev.sh full   # native image (long build, ~6 GB RAM; see the known limitation in the Dockerfile)
 ```
+Then open http://localhost:3000.
 
-### 3. Build the backend
-```sh
-./gradlew clean build
-```
+| Service | URL |
+|---|---|
+| Frontend (full stack) | http://localhost:3000 |
+| Backend (HTTP + gRPC) | http://localhost:8080 |
+| Envoy (gRPC-web) | http://localhost:8081 |
+| Keycloak | http://localhost:8090 (admin / `KEYCLOAK_ADMIN_PASSWORD`) |
+| RustFS API / console | http://localhost:9010 / http://localhost:9011 |
+| PostgreSQL | localhost:5432 |
 
-### 4. Run the backend
-```sh
-./gradlew quarkusDev
-# or
-java -jar build/document-manager-backend-dev.jar
-```
+`./dev.sh status`, `./dev.sh logs [service]`, `./dev.sh down` (`down -v` also deletes the data).
 
-### 5. Test the API
+### 3. Test the API
 Use [grpcurl](https://github.com/fullstorydev/grpcurl) or your frontend:
 ```sh
-grpcurl -plaintext -d '{"filename":"test.txt","content":"...base64..."}' localhost:9000 com.drive.backend.grpc.file_info.FileService/UploadFile
+grpcurl -plaintext -H "authorization: Bearer $TOKEN" -d '{"filename":"test.txt","content":"...base64..."}' localhost:8080 com.document.manager.backend.grpc.file_info.FileService/UploadFile
 ```
 #### Generate base64 from file with Linux
 ```sh
@@ -84,7 +89,7 @@ message GetFileCountsRequest {
 
 ## Development & Testing
 - Proto files: `src/main/proto/`
-- Java code: `src/main/java/com/drive/backend/grpc/`
+- Java code: `src/main/java/com/document/manager/backend/`
 - To regenerate gRPC stubs after proto changes:
   ```sh
   ./gradlew clean build
@@ -93,7 +98,7 @@ message GetFileCountsRequest {
   ```sh
   ./gradlew test
   ```
-- Docker scripts: `src/main/docker/scripts/`
+- Container files: `src/main/docker/` (Dockerfiles, Keycloak realm, Envoy, PostgreSQL init)
 
 ## License
 MIT

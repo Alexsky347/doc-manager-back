@@ -1,10 +1,7 @@
 quarkus:
-  datasource:
-    db-kind: postgresql
-    username: admin
-    password: admin
-    reactive:
-      url: vertx-reactive:postgresql://localhost:5432/drive-clone
+  # Dev Services would start their own containers: we use the ones from compose.yaml
+  devservices:
+    enabled: false
 
   # Hibernate ORM configuration
   hibernate-orm:
@@ -13,3 +10,11 @@ quarkus:
     log:
       sql: true
 
+  log:
+    console:
+      level: DEBUG
+
+  # Rest client logging configuration
+  rest-client:
+    logging:
+      scope: request-response
