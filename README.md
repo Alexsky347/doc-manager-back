@@ -25,6 +25,10 @@ A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3
 ```
 Every setting is read from `.env`, see `.env.example`. The realm import creates a `demo` user (role `user`) whose password is `DEMO_USER_PASSWORD`.
 
+The realm is imported only when Keycloak starts on an empty database: after changing `realm-export.json`, run `./dev.sh down -v` (deletes all local data) or apply the change in the admin console.
+
+The frontend signs in with the Authorization Code flow + PKCE (public client `doc-manager-front`, no password grant): the browser must reach Keycloak at `KEYCLOAK_PUBLIC_URL`. Brute-force protection is on.
+
 ### 2a. Infrastructure in containers, backend on the host (development)
 ```sh
 ./dev.sh up            # PostgreSQL, Keycloak, RustFS, Envoy
