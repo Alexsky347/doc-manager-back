@@ -32,7 +32,7 @@ message CreateUploadUrlResponse {
 
 message GetDownloadUrlRequest {
   string uuid = 1;
-  bool inline = 2; // true: display in the browser, false: download as a file
+  bool inline = 2; // true: display in the browser (safe types only, others are downloaded), false: download
 }
 
 message GetDownloadUrlResponse {

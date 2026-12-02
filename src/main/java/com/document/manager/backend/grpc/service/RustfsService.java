@@ -248,16 +248,54 @@ public class RustfsService {
                 .onItem().transform(found -> found.map(objectName -> this.presignGet(objectName, attachment)));
     }
 
+    /**
+     * Content type a file may be displayed with in the browser, from its extension only.
+     * Files are served from the application's origin: a type able to run scripts (HTML, SVG,
+     * XML...) would give an uploaded file full access to the app (stored XSS). Those, and any
+     * unknown type, are never displayed inline. The type the uploader declared is not trusted
+     * either: the storage is told which type to answer with.
+     */
+    static Optional<String> inlineContentType(final String filename) {
+        final int dot = filename.lastIndexOf('.');
+        if (dot < 0) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(switch (filename.substring(dot + 1).toLowerCase()) {
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "png" -> "image/png";
+            case "gif" -> "image/gif";
+            case "webp" -> "image/webp";
+            case "bmp" -> "image/bmp";
+            case "avif" -> "image/avif";
+            case "pdf" -> "application/pdf";
+            case "mp4", "m4v" -> "video/mp4";
+            case "webm" -> "video/webm";
+            case "mp3" -> "audio/mpeg";
+            case "m4a" -> "audio/mp4";
+            case "ogg", "oga" -> "audio/ogg";
+            case "wav" -> "audio/wav";
+            case "flac" -> "audio/flac";
+            case "txt", "log", "md", "csv" -> "text/plain; charset=utf-8";
+            default -> null;
+        });
+    }
+
+    /**
+     * Presigned GET. {@code attachment} false asks for an inline display, granted only to
+     * the types of {@link #inlineContentType(String)}; anything else is a download.
+     */
     private String presignGet(final String objectName, final boolean attachment) {
-        final String disposition = contentDisposition(attachment ? "attachment" : "inline",
-                extractFilenameFromObjectName(objectName));
+        final String filename = extractFilenameFromObjectName(objectName);
+        final Optional<String> inlineType = attachment ? Optional.empty() : inlineContentType(filename);
+        final GetObjectRequest.Builder request = GetObjectRequest.builder()
+                .bucket(this.bucket)
+                .key(objectName)
+                .responseContentDisposition(contentDisposition(inlineType.isPresent() ? "inline" : "attachment", filename));
+        inlineType.ifPresent(request::responseContentType);
+
         return this.presigner.presignGetObject(r -> r
                         .signatureDuration(this.presignedUrlExpiry)
-                        .getObjectRequest(GetObjectRequest.builder()
-                                .bucket(this.bucket)
-                                .key(objectName)
-                                .responseContentDisposition(disposition)
-                                .build()))
+                        .getObjectRequest(request.build()))
                 .url().toString();
     }
 
