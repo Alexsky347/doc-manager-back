@@ -2,6 +2,9 @@ package com.document.manager.backend.grpc.service;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class RustfsServiceTest {
@@ -113,5 +116,19 @@ class RustfsServiceTest {
     void testContentDisposition_encodesNonAsciiNames() {
         assertEquals("attachment; filename=\"r_sum_ _v1_.pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22v1%22.pdf",
                 RustfsService.contentDisposition("attachment", "r\u00e9sum\u00e9 \"v1\".pdf"));
+    }
+
+    @Test
+    void testInlineContentType_allowsDisplayableTypes() {
+        assertEquals(Optional.of("application/pdf"), RustfsService.inlineContentType("Report.PDF"));
+        assertEquals(Optional.of("image/jpeg"), RustfsService.inlineContentType("photo.jpeg"));
+        assertEquals(Optional.of("text/plain; charset=utf-8"), RustfsService.inlineContentType("notes.md"));
+    }
+
+    @Test
+    void testInlineContentType_refusesScriptableAndUnknownTypes() {
+        for (final String name : List.of("page.html", "page.htm", "image.svg", "data.xml", "app.js", "noextension", "archive.zip")) {
+            assertEquals(Optional.empty(), RustfsService.inlineContentType(name), name);
+        }
     }
 }
