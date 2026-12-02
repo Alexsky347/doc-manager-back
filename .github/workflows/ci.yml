@@ -46,6 +46,8 @@ jobs:
 
       - name: OWASP dependency check
         if: env.NVD_API_KEY != ''
+        # Depends on the NVD API, often unavailable: a download error must not block a merge
+        continue-on-error: true
         run: ./gradlew dependencyCheckAnalyze
 
       - name: Validate compose files
