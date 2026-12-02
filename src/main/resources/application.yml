@@ -17,9 +17,10 @@ quarkus:
     port: ${APP_PORT:8080}
     root-path: /api
     host: 0.0.0.0
+    # The browser only reaches the backend through same-origin proxies (Vite, nginx -> Envoy)
     cors:
       enabled: true
-      origins: "*"
+      origins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:3000}
       methods: GET,POST,PUT,DELETE,OPTIONS
       headers: Authorization,Content-Type
       access-control-allow-credentials: true
@@ -33,6 +34,19 @@ quarkus:
           paths: /internal/*
           policy: permit
 
+  # PostgreSQL (reactive)
+  datasource:
+    db-kind: postgresql
+    username: ${DB_USERNAME:doc_manager}
+    password: ${DB_PASSWORD}
+    reactive:
+      url: ${DB_URL:vertx-reactive:postgresql://localhost:5432/doc_manager}
+
+  # Hibernate ORM configuration
+  hibernate-orm:
+    schema-management:
+      strategy: ${DB_SCHEMA_STRATEGY:update}
+
   # OpenAPI configuration
   smallrye-openapi:
     enabled: true
@@ -42,29 +56,23 @@ quarkus:
     file:
       enabled: false
     console:
-      level: DEBUG
+      level: ${LOG_LEVEL:INFO}
 
   # OIDC configuration for Keycloak
   oidc:
     auth-server-url: ${OIDC_AUTH_SERVER_URL:http://localhost:8090/realms/doc-manager-realme}
     client-id: ${OIDC_CLIENT_ID:doc-manager-service}
     credentials:
-      secret: ${OIDC_CLIENT_SECRET:VnKTomnge8m27xjsFkyB8rr9l4zgh9v5}
+      secret: ${OIDC_CLIENT_SECRET:}
     application-type: service
     token:
       issuer: ${OIDC_TOKEN_ISSUER:http://localhost:8090/realms/doc-manager-realme}
-
-  # Rest client logging configuration -> to change in production
-  rest-client:
-    logging:
-      scope: request-response
 
 # RustFS configuration (S3-compatible object storage)
 grpc-file:
   rustfs:
     url: ${RUSTFS_URL:http://localhost:9010}
-    access-key: ${RUSTFS_ACCESS_KEY:rustfsadmin}
-    secret-key: ${RUSTFS_SECRET_KEY:rustfsadmin}
+    access-key: ${RUSTFS_ACCESS_KEY}
+    secret-key: ${RUSTFS_SECRET_KEY}
     bucket: ${RUSTFS_BUCKET:file-uploads}
     presigned-url-expiry: ${RUSTFS_PRESIGNED_EXPIRY:3600}  # 1 hour in seconds
-

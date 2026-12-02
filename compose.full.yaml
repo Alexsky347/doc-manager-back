@@ -1,0 +1,51 @@
+# Whole stack in containers, on top of compose.yaml:
+#
+#   podman compose -f compose.yaml -f compose.full.yaml up -d --build
+#
+# The frontend is built from ../doc-manager-front (override with FRONT_DIR).
+# Open http://localhost:3000
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: src/main/docker/${BACKEND_DOCKERFILE:-Dockerfile.jvm}
+    environment:
+      DB_URL: vertx-reactive:postgresql://postgres:5432/${APP_DB_NAME:-doc_manager}
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      OIDC_AUTH_SERVER_URL: http://keycloak:8080/realms/${KEYCLOAK_REALM:-doc-manager-realme}
+      OIDC_TOKEN_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8090}/realms/${KEYCLOAK_REALM:-doc-manager-realme}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      RUSTFS_URL: http://rustfs:9000
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+
+  envoy:
+    environment:
+      BACKEND_HOST: backend
+    depends_on:
+      - backend
+
+  frontend:
+    build:
+      context: ${FRONT_DIR:-../doc-manager-front}
+      dockerfile: docker/Dockerfile
+      args:
+        VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM:-doc-manager-realme}
+        VITE_KEYCLOAK_CLIENT_ID: ${FRONT_CLIENT_ID:-doc-manager-front}
+    environment:
+      KEYCLOAK_UPSTREAM: http://keycloak:8080
+      ENVOY_UPSTREAM: http://envoy:8081
+      STORAGE_UPSTREAM: http://rustfs:9000
+    ports:
+      - "3000:80"
+    depends_on:
+      - envoy
