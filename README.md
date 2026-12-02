@@ -1,11 +1,11 @@
 # gRPC File Management Backend
 
-A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3-compatible). Supports file upload, listing, search, filtering, pagination, and statistics. Designed for integration with modern web or mobile frontends.
+A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3-compatible). Supports file upload and download, listing, search, filtering, pagination, and statistics. File contents never go through the backend: the browser uploads and downloads them directly with presigned URLs, and the bucket stays private. Designed for integration with modern web or mobile frontends.
 
 ## Features
 - User-based file storage (RustFS, any S3-compatible storage works)
 - gRPC API for file operations:
-  - Upload, delete, rename
+  - Upload and download through presigned URLs (up to 5 GiB), delete, rename
   - List files with search, filter, pagination, and cursor
   - File statistics (counts by type, search-aware)
 - One Compose file for the local environment (PostgreSQL, Keycloak, RustFS, Envoy)
@@ -35,7 +35,7 @@ Every setting is read from `.env`, see `.env.example`. The realm import creates 
 Needs `../doc-manager-front` next to this repository.
 ```sh
 ./dev.sh full                                   # JVM image
-BACKEND_DOCKERFILE=Dockerfile.native ./dev.sh full   # native image (long build, ~6 GB RAM; see the known limitation in the Dockerfile)
+BACKEND_DOCKERFILE=Dockerfile.native ./dev.sh full   # native image (long build, ~6.5 GB RAM; starts in 0.1 s, ~25 MB)
 ```
 Then open http://localhost:3000.
 
@@ -53,18 +53,16 @@ Then open http://localhost:3000.
 ### 3. Test the API
 Use [grpcurl](https://github.com/fullstorydev/grpcurl) or your frontend:
 ```sh
-grpcurl -plaintext -H "authorization: Bearer $TOKEN" -d '{"filename":"test.txt","content":"...base64..."}' localhost:8080 com.document.manager.backend.grpc.file_info.FileService/UploadFile
-```
-#### Generate base64 from file with Linux
-```sh
-base64 -w 0 toTest.png > encoded.txt
+grpcurl -plaintext -H "authorization: Bearer $TOKEN" -d '{"filename":"test.txt","size":5,"content_type":"text/plain"}' localhost:8080 com.document.manager.backend.grpc.file_info.FileService/CreateUploadUrl
+# then: curl -X PUT -H "Content-Type: text/plain" --data-binary @test.txt "<upload_url>"
 ```
 
 ## gRPC API Overview
 
 See `src/main/proto/fileinfo.proto` for full details. Main endpoints:
 
-- `UploadFile(FileUploadRequest)`: Upload a file (base64-encoded content)
+- `CreateUploadUrl(CreateUploadUrlRequest)`: presigned PUT URL for a new file (name, size and type are signed); the browser then PUTs the file to it
+- `GetDownloadUrl(GetDownloadUrlRequest)`: presigned GET URL, inline or as an attachment
 - `DeleteFile(FileDeleteRequest)`: Delete by UUID
 - `RenameFile(FileRenameRequest)`: Rename by UUID
 - `ListUserFiles(ListUserFilesRequest)`: List files with search, filter, pagination, and has_more

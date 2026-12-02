@@ -88,5 +88,30 @@ class RustfsServiceTest {
         final String objectName = RustfsServiceTest.invokeGenerateObjectName(filename, username);
         assertTrue(objectName.endsWith("-random"));
     }
-}
 
+    @Test
+    void testSanitizeFilename_keepsOnlyLastSegment() {
+        assertEquals("x.txt", RustfsService.sanitizeFilename("../other-user/x.txt"));
+        assertEquals("x.txt", RustfsService.sanitizeFilename("C:\\Users\\me\\x.txt"));
+    }
+
+    @Test
+    void testSanitizeFilename_dropsControlCharacters() {
+        assertEquals("ab.txt", RustfsService.sanitizeFilename(" a\nb.txt\u0000 "));
+        assertEquals("", RustfsService.sanitizeFilename(null));
+    }
+
+    @Test
+    void testGenerateObjectName_cannotEscapeUserFolder() {
+        final String objectName = RustfsService.generateObjectName("../../admin/secret.txt", "user1");
+        assertTrue(objectName.startsWith("user1/"));
+        assertEquals(1, objectName.chars().filter(c -> c == '/').count());
+        assertTrue(objectName.endsWith("-secret.txt"));
+    }
+
+    @Test
+    void testContentDisposition_encodesNonAsciiNames() {
+        assertEquals("attachment; filename=\"r_sum_ _v1_.pdf\"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%22v1%22.pdf",
+                RustfsService.contentDisposition("attachment", "r\u00e9sum\u00e9 \"v1\".pdf"));
+    }
+}

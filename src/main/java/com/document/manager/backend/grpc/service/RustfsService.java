@@ -3,10 +3,7 @@ package com.document.manager.backend.grpc.service;
 import com.document.manager.backend.grpc.config.GrpcConfig;
 import com.document.manager.backend.grpc.dto.FileInfoDto;
 import com.document.manager.backend.grpc.exception.CustomRunTimeException;
-import io.minio.*;
-import io.minio.errors.*;
-import io.minio.http.Method;
-import io.minio.messages.Item;
+import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
 import io.smallrye.mutiny.Uni;
 import io.vertx.mutiny.core.Vertx;
@@ -18,47 +15,81 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
+import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
+import software.amazon.awssdk.services.s3.model.DeleteBucketPolicyRequest;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Object;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.security.InvalidKeyException;
-import java.security.NoSuchAlgorithmException;
-import java.util.*;
-import java.util.concurrent.TimeUnit;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.Callable;
 
+/**
+ * Object storage on RustFS (any S3-compatible server works).
+ * <p>
+ * Objects are private. The browser never sees the storage credentials: it gets
+ * presigned URLs, valid for {@code presignedUrlExpiry} seconds, to upload (PUT)
+ * and read (GET) objects directly, so file contents never go through the backend.
+ * Object keys are {@code username/uuid-filename}.
+ */
 @ApplicationScoped
 @Slf4j
 public class RustfsService {
 
-    @Getter
-    private final String rustfsUrl;
+    private static final int UUID_LENGTH = 36;
+    private static final int MAX_FILENAME_LENGTH = 200;
+
     @Getter
     private final String bucket;
 
     private final Vertx vertx;
-    private final String accessKey;
-    private final String secretKey;
-    private final int presignedUrlExpiry;
-    // MinIO SDK is used as a generic S3 client — fully compatible with RustFS
-    private MinioClient s3Client;
+    private final S3Client s3Client;
+    private final GrpcConfig.Rustfs config;
+    private final Duration presignedUrlExpiry;
+    private final long maxUploadSize;
+    private S3Presigner presigner;
 
     @Inject
-    RustfsService(final Vertx vertx, final GrpcConfig grpcConfig) {
+    RustfsService(final Vertx vertx, final S3Client s3Client, final GrpcConfig grpcConfig) {
         this.vertx = vertx;
-        this.rustfsUrl = grpcConfig.rustfs().url();
-        this.accessKey = grpcConfig.rustfs().accessKey();
-        this.secretKey = grpcConfig.rustfs().secretKey();
-        this.bucket = grpcConfig.rustfs().bucket();
-        this.presignedUrlExpiry = grpcConfig.rustfs().presignedUrlExpiry().orElse(3600);
+        this.s3Client = s3Client;
+        this.config = grpcConfig.rustfs();
+        this.bucket = this.config.bucket();
+        this.presignedUrlExpiry = Duration.ofSeconds(this.config.presignedUrlExpiry().orElse(3600));
+        this.maxUploadSize = this.config.maxUploadSize();
     }
 
     /**
      * Extract original filename from object name.
      * Format is: username/uuid-filename
      */
-    private static String extractFilenameFromObjectName(final String objectName) {
+    static String extractFilenameFromObjectName(final String objectName) {
         final String nameWithUuid = objectName.substring(objectName.lastIndexOf('/') + 1);
-        final int dashIndex = nameWithUuid.indexOf('-', 36); // UUID is 36 chars
+        final int dashIndex = nameWithUuid.indexOf('-', UUID_LENGTH);
         if (dashIndex >= 0 && dashIndex < nameWithUuid.length() - 1) {
             return nameWithUuid.substring(dashIndex + 1);
         }
@@ -69,17 +100,34 @@ public class RustfsService {
      * Extract UUID from object name.
      * Format is: username/uuid-filename
      */
-    private static String extractUuidFromObjectName(final String objectName) {
+    static String extractUuidFromObjectName(final String objectName) {
         final String nameWithUuid = objectName.substring(objectName.lastIndexOf('/') + 1);
-        if (nameWithUuid.length() > 36 && nameWithUuid.charAt(36) == '-') {
-            return nameWithUuid.substring(0, 36);
+        if (nameWithUuid.length() > UUID_LENGTH && nameWithUuid.charAt(UUID_LENGTH) == '-') {
+            return nameWithUuid.substring(0, UUID_LENGTH);
         }
         return null;
     }
 
-    private static String generateObjectName(final String filename, final String username) {
-        final String uuid = UUID.randomUUID().toString();
-        return username + "/" + uuid + "-" + (StringUtils.isBlank(filename) ? "random" : filename);
+    static String generateObjectName(final String filename, final String username) {
+        return objectName(username, UUID.randomUUID().toString(), filename);
+    }
+
+    private static String objectName(final String username, final String uuid, final String filename) {
+        final String safeName = sanitizeFilename(filename);
+        return username + "/" + uuid + "-" + (StringUtils.isBlank(safeName) ? "random" : safeName);
+    }
+
+    /**
+     * Keep only the last path segment and drop control characters, so that a
+     * filename can never change the object key prefix (another user's folder).
+     */
+    static String sanitizeFilename(final String filename) {
+        if (filename == null) {
+            return "";
+        }
+        final String lastSegment = filename.substring(Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) + 1);
+        final String cleaned = lastSegment.replaceAll("\\p{Cntrl}", "").strip();
+        return cleaned.length() > MAX_FILENAME_LENGTH ? cleaned.substring(cleaned.length() - MAX_FILENAME_LENGTH) : cleaned;
     }
 
     /**
@@ -89,7 +137,7 @@ public class RustfsService {
      * @param fileTypeFilter the filter type: "images", "documents", or "all"
      * @return true if the filename matches the filter
      */
-    private static boolean matchesFileType(final String filename, final String fileTypeFilter) {
+    static boolean matchesFileType(final String filename, final String fileTypeFilter) {
         final String lowerFilename = filename.toLowerCase();
 
         return switch (fileTypeFilter.toLowerCase()) {
@@ -107,141 +155,170 @@ public class RustfsService {
         };
     }
 
+    /**
+     * RFC 6266 Content-Disposition, safe for any filename (quotes, accents...).
+     */
+    static String contentDisposition(final String type, final String filename) {
+        final String asciiFallback = filename.replaceAll("[^\\x20-\\x7E]|[\"\\\\]", "_");
+        final String encoded = URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
+        return type + "; filename=\"" + asciiFallback + "\"; filename*=UTF-8''" + encoded;
+    }
+
     void onStart(@Observes final StartupEvent ev) {
-        log.info("Initializing RustFS S3 client");
-        this.initS3Client();
+        log.info("Initializing RustFS storage, bucket '{}'", this.bucket);
+        // Presigning is a local computation (no network call): the URLs point to the
+        // address the browser goes through, which may differ from the internal one.
+        this.presigner = S3Presigner.builder()
+                .endpointOverride(URI.create(this.config.publicUrl().orElse(this.config.url())))
+                .region(Region.US_EAST_1)
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(this.config.accessKey(), this.config.secretKey())))
+                .serviceConfiguration(S3Configuration.builder().pathStyleAccessEnabled(true).build())
+                .build();
         this.createBucketIfNotExists();
     }
 
-    private void initS3Client() {
-        this.s3Client = MinioClient.builder()
-                .endpoint(this.rustfsUrl)
-                .credentials(this.accessKey, this.secretKey)
-                .build();
+    void onStop(@Observes final ShutdownEvent ev) {
+        if (this.presigner != null) {
+            this.presigner.close();
+        }
     }
 
     private void createBucketIfNotExists() {
         try {
-            final boolean bucketExists = this.s3Client.bucketExists(BucketExistsArgs.builder().bucket(this.bucket).build());
-            if (!bucketExists) {
-                log.info("Creating bucket: {}", this.bucket);
-                this.s3Client.makeBucket(MakeBucketArgs.builder().bucket(this.bucket).build());
-            } else {
-                log.info("Bucket already exists: {}", this.bucket);
-            }
-            // Attempt to set a public-read policy; non-fatal if the server does not support it
-            this.setBucketPolicy();
-        } catch (final CustomRunTimeException e) {
-            // setBucketPolicy already logged a warning — do not rethrow
-            log.warn("Continuing without bucket policy (server may not support it)");
+            this.s3Client.headBucket(HeadBucketRequest.builder().bucket(this.bucket).build());
+            log.info("Bucket already exists: {}", this.bucket);
+        } catch (final NoSuchBucketException e) {
+            log.info("Creating bucket: {}", this.bucket);
+            this.s3Client.createBucket(CreateBucketRequest.builder().bucket(this.bucket).build());
         } catch (final Exception e) {
             log.error("Error checking/creating bucket '{}': {}", this.bucket, e.getMessage(), e);
             throw new CustomRunTimeException("Failed to create or access bucket: " + this.bucket, e);
         }
+        this.removePublicReadPolicy();
     }
 
     /**
-     * Attempt to set bucket policy to allow public read access.
-     * This is best-effort — RustFS and some other S3-compatible stores may not support this API.
+     * Earlier versions made the bucket publicly readable: objects are private now.
      */
-    private void setBucketPolicy() {
+    private void removePublicReadPolicy() {
         try {
-            final String policy = "{\n" +
-                    "    \"Version\": \"2012-10-17\",\n" +
-                    "    \"Statement\": [\n" +
-                    "        {\n" +
-                    "            \"Effect\": \"Allow\",\n" +
-                    "            \"Principal\": \"*\",\n" +
-                    "            \"Action\": [\n" +
-                    "                \"s3:GetObject\"\n" +
-                    "            ],\n" +
-                    "            \"Resource\": [\n" +
-                    "                \"arn:aws:s3:::" + this.bucket + "/*\"\n" +
-                    "            ]\n" +
-                    "        }\n" +
-                    "    ]\n" +
-                    "}";
-
-            this.s3Client.setBucketPolicy(SetBucketPolicyArgs.builder()
-                    .bucket(this.bucket)
-                    .config(policy)
-                    .build());
-
-            log.info("Bucket policy set to public read for bucket: {}", this.bucket);
+            this.s3Client.deleteBucketPolicy(DeleteBucketPolicyRequest.builder().bucket(this.bucket).build());
         } catch (final Exception e) {
-            // Non-fatal: log a warning and let the caller decide whether to continue
-            log.warn("Could not set bucket policy for '{}' (not supported by this server?): {}", this.bucket, e.getMessage());
-            throw new CustomRunTimeException("Failed to set bucket policy", e);
+            log.debug("No bucket policy removed for '{}': {}", this.bucket, e.getMessage());
         }
     }
 
-    Uni<String> uploadFile(final byte[] content, final String filename, final String username) {
-        return Uni.createFrom().emitter(emitter -> {
-            this.vertx.executeBlocking(() -> {
-                        try {
-                            final String objectName = generateObjectName(filename, username);
+    private <T> Uni<T> blocking(final Callable<T> action) {
+        // Unordered: storage calls of different requests must not wait for each other
+        return this.vertx.executeBlocking(action, false);
+    }
 
-                            this.s3Client.putObject(PutObjectArgs.builder()
-                                    .bucket(this.bucket)
-                                    .object(objectName)
-                                    .stream(new ByteArrayInputStream(content), content.length, -1)
-                                    .build());
-                            return objectName;
-                        } catch (final Exception e) {
-                            log.error("Error uploading file", e);
-                            throw new CustomRunTimeException("File upload failed", e);
-                        }
-                    })
-                    .subscribe().with(emitter::complete, emitter::fail);
+    /**
+     * Presigned PUT URL for a new object owned by {@code username}.
+     * Content type and length are part of the signature: the browser must send exactly those.
+     */
+    Uni<UploadTicket> createUploadUrl(final String username, final String filename, final long size, final String contentType) {
+        if (size <= 0 || size > this.maxUploadSize) {
+            return Uni.createFrom().failure(new IllegalArgumentException(
+                    "File size must be between 1 byte and " + this.maxUploadSize + " bytes"));
+        }
+        final String uuid = UUID.randomUUID().toString();
+        final String objectName = objectName(username, uuid, filename);
+        final String type = StringUtils.defaultIfBlank(contentType, "application/octet-stream");
+
+        return this.blocking(() -> {
+            final var presigned = this.presigner.presignPutObject(r -> r
+                    .signatureDuration(this.presignedUrlExpiry)
+                    .putObjectRequest(PutObjectRequest.builder()
+                            .bucket(this.bucket)
+                            .key(objectName)
+                            .contentType(type)
+                            .contentLength(size)
+                            .build()));
+            return new UploadTicket(uuid, presigned.url().toString(), type, presigned.expiration());
         });
+    }
+
+    /**
+     * Presigned GET URL; {@code attachment} makes the browser save the file under its original name.
+     */
+    Uni<Optional<String>> createDownloadUrl(final String username, final String uuid, final boolean attachment) {
+        return this.findObjectName(username, uuid)
+                .onItem().transform(found -> found.map(objectName -> this.presignGet(objectName, attachment)));
+    }
+
+    private String presignGet(final String objectName, final boolean attachment) {
+        final String disposition = contentDisposition(attachment ? "attachment" : "inline",
+                extractFilenameFromObjectName(objectName));
+        return this.presigner.presignGetObject(r -> r
+                        .signatureDuration(this.presignedUrlExpiry)
+                        .getObjectRequest(GetObjectRequest.builder()
+                                .bucket(this.bucket)
+                                .key(objectName)
+                                .responseContentDisposition(disposition)
+                                .build()))
+                .url().toString();
+    }
+
+    /**
+     * Object key of the file {@code uuid} of {@code username}, looked up by prefix:
+     * a user can only ever reach keys under their own folder.
+     */
+    Uni<Optional<String>> findObjectName(final String username, final String uuid) {
+        if (StringUtils.isBlank(uuid) || uuid.length() != UUID_LENGTH || uuid.contains("/")) {
+            return Uni.createFrom().item(Optional.empty());
+        }
+        return this.blocking(() -> this.s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                        .bucket(this.bucket)
+                        .prefix(username + "/" + uuid + "-")
+                        .maxKeys(1)
+                        .build())
+                .contents().stream()
+                .map(S3Object::key)
+                .findFirst());
     }
 
     Uni<Boolean> deleteFile(final String objectName) {
-        return Uni.createFrom().emitter(emitter -> {
-            this.vertx.executeBlocking(() -> {
-                        try {
-                            this.s3Client.removeObject(RemoveObjectArgs.builder()
-                                    .bucket(this.bucket)
-                                    .object(objectName)
-                                    .build());
-                            return true;
-                        } catch (final CustomRunTimeException e) {
-                            log.error("Error deleting file", e);
-                            return false;
-                        }
-                    })
-                    .subscribe().with(emitter::complete, emitter::fail);
+        return this.blocking(() -> {
+            this.s3Client.deleteObject(DeleteObjectRequest.builder()
+                    .bucket(this.bucket)
+                    .key(objectName)
+                    .build());
+            return Boolean.TRUE;
         });
     }
 
+    /**
+     * S3 has no rename: copy to the new key (same UUID), then delete the old one.
+     */
     Uni<Boolean> renameFile(final String oldObjectName, final String newFilename, final String username) {
-        final String newObjectName = generateObjectName(newFilename, username);
+        final String uuid = extractUuidFromObjectName(oldObjectName);
+        final String newObjectName = uuid == null
+                ? generateObjectName(newFilename, username)
+                : objectName(username, uuid, newFilename);
 
-        return Uni.createFrom().emitter(emitter -> {
-            this.vertx.executeBlocking(() -> {
-                        try {
-                            this.s3Client.copyObject(CopyObjectArgs.builder()
-                                    .bucket(this.bucket)
-                                    .object(newObjectName)
-                                    .source(CopySource.builder()
-                                            .bucket(this.bucket)
-                                            .object(oldObjectName)
-                                            .build())
-                                    .build());
-
-                            this.s3Client.removeObject(RemoveObjectArgs.builder()
-                                    .bucket(this.bucket)
-                                    .object(oldObjectName)
-                                    .build());
-
-                            return Boolean.TRUE;
-                        } catch (final CustomRunTimeException e) {
-                            log.error("Error renaming file", e);
-                            throw new CustomRunTimeException("File rename failed", e);
-                        }
-                    })
-                    .subscribe().with(emitter::complete, emitter::fail);
+        return this.blocking(() -> {
+            this.s3Client.copyObject(CopyObjectRequest.builder()
+                    .sourceBucket(this.bucket)
+                    .sourceKey(oldObjectName)
+                    .destinationBucket(this.bucket)
+                    .destinationKey(newObjectName)
+                    .build());
+            this.s3Client.deleteObject(DeleteObjectRequest.builder()
+                    .bucket(this.bucket)
+                    .key(oldObjectName)
+                    .build());
+            return Boolean.TRUE;
         });
+    }
+
+    private Iterator<S3Object> listUserObjects(final String username) {
+        return this.s3Client.listObjectsV2Paginator(ListObjectsV2Request.builder()
+                        .bucket(this.bucket)
+                        .prefix(username + "/")
+                        .build())
+                .contents().iterator();
     }
 
     /**
@@ -258,73 +335,47 @@ public class RustfsService {
                                       @Nullable final String lastUuid,
                                       @Nullable final String searchNamePattern,
                                       @Nullable final String fileTypeFilter,
-                                      final int limit) throws CustomRunTimeException {
+                                      final int limit) {
         final int actualLimit = limit > 0 ? limit : 20;
 
-        return Uni.createFrom().emitter(emitter -> {
-            this.vertx.executeBlocking(() -> {
-                        final String prefix = username + "/";
-                        final ListObjectsArgs.Builder argsBuilder = ListObjectsArgs.builder()
-                                .bucket(this.bucket)
-                                .prefix(prefix)
-                                .recursive(true);
+        return this.blocking(() -> {
+            final Iterator<S3Object> iterator = this.listUserObjects(username);
+            final List<FileInfoDto> files = new ArrayList<>();
+            final Set<String> seenUuids = new HashSet<>();
+            boolean foundLastUuid = StringUtils.isBlank(lastUuid);
 
-                        final Iterable<Result<Item>> results = this.s3Client.listObjects(argsBuilder.build());
-                        final List<FileInfoDto> files = new ArrayList<>();
-                        final Iterator<Result<Item>> iterator = results.iterator();
-                        final Set<String> seenUuids = new HashSet<>();
-                        boolean foundLastUuid = StringUtils.isBlank(lastUuid);
+            while (iterator.hasNext() && files.size() <= actualLimit) {
+                final FileInfoDto fileInfoDto = this.mapFile(iterator.next());
 
-                        while (iterator.hasNext() && files.size() <= actualLimit) {
-                            try {
-                                final FileInfoDto fileInfoDto = this.mapFile(iterator.next());
+                if (Objects.isNull(fileInfoDto) || StringUtils.isBlank(fileInfoDto.uuid())) {
+                    continue;
+                }
+                if (!foundLastUuid) {
+                    foundLastUuid = fileInfoDto.uuid().equals(lastUuid);
+                    continue;
+                }
+                if (!seenUuids.add(fileInfoDto.uuid())) {
+                    log.warn("Duplicate UUID found: {} for user: {}", fileInfoDto.uuid(), username);
+                    continue;
+                }
 
-                                if (Objects.nonNull(fileInfoDto) && StringUtils.isNotBlank(fileInfoDto.uuid())) {
-                                    if (!foundLastUuid) {
-                                        if (fileInfoDto.uuid().equals(lastUuid)) {
-                                            foundLastUuid = true;
-                                        }
-                                        continue;
-                                    }
+                boolean matches = true;
+                if (StringUtils.isNotBlank(searchNamePattern)) {
+                    matches = fileInfoDto.filename().toLowerCase().contains(searchNamePattern.toLowerCase());
+                }
+                if (matches && StringUtils.isNotBlank(fileTypeFilter) && !"all".equalsIgnoreCase(fileTypeFilter)) {
+                    matches = matchesFileType(fileInfoDto.filename(), fileTypeFilter);
+                }
+                if (matches) {
+                    files.add(fileInfoDto);
+                }
+            }
 
-                                    if (seenUuids.contains(fileInfoDto.uuid())) {
-                                        log.warn("Duplicate UUID found: {} for user: {}", fileInfoDto.uuid(), username);
-                                        continue;
-                                    }
-
-                                    boolean matches = true;
-
-                                    if (StringUtils.isNotBlank(searchNamePattern)) {
-                                        matches = fileInfoDto.filename().toLowerCase()
-                                                .contains(searchNamePattern.toLowerCase());
-                                    }
-
-                                    if (matches && StringUtils.isNotBlank(fileTypeFilter) && !"all".equalsIgnoreCase(fileTypeFilter)) {
-                                        matches = RustfsService.matchesFileType(fileInfoDto.filename(), fileTypeFilter);
-                                    }
-
-                                    if (matches) {
-                                        files.add(fileInfoDto);
-                                        seenUuids.add(fileInfoDto.uuid());
-                                    }
-                                }
-                            } catch (final ErrorResponseException | InsufficientDataException | InternalException |
-                                           InvalidKeyException | InvalidResponseException | IOException |
-                                           NoSuchAlgorithmException |
-                                           ServerException | XmlParserException e) {
-                                log.error("Error processing file result for user: {}", username, e);
-                                throw new CustomRunTimeException("Failed to process file result", e);
-                            }
-                        }
-
-                        final boolean hasMore = files.size() > actualLimit;
-                        if (hasMore) {
-                            files.remove(files.size() - 1);
-                        }
-
-                        return new FileListResult(files, hasMore);
-                    })
-                    .subscribe().with(emitter::complete, emitter::fail);
+            final boolean hasMore = files.size() > actualLimit;
+            if (hasMore) {
+                files.removeLast();
+            }
+            return new FileListResult(files, hasMore);
         });
     }
 
@@ -335,102 +386,53 @@ public class RustfsService {
      * @param searchPattern optional search filter to apply to filenames
      * @return FileCountsResult containing counts by type
      */
-    Uni<FileCountsResult> getFileCounts(@NotNull final String username, @Nullable final String searchPattern) throws CustomRunTimeException {
-        return Uni.createFrom().emitter(emitter -> {
-            this.vertx.executeBlocking(() -> {
-                        final String prefix = username + "/";
-                        final ListObjectsArgs.Builder argsBuilder = ListObjectsArgs.builder()
-                                .bucket(this.bucket)
-                                .prefix(prefix)
-                                .recursive(true);
+    Uni<FileCountsResult> getFileCounts(@NotNull final String username, @Nullable final String searchPattern) {
+        return this.blocking(() -> {
+            final Iterator<S3Object> iterator = this.listUserObjects(username);
+            int total = 0;
+            int images = 0;
+            int documents = 0;
 
-                        final Iterable<Result<Item>> results = this.s3Client.listObjects(argsBuilder.build());
-                        final Iterator<Result<Item>> iterator = results.iterator();
-
-                        int total = 0;
-                        int images = 0;
-                        int documents = 0;
-
-                        while (iterator.hasNext()) {
-                            try {
-                                final Item item = iterator.next().get();
-
-                                if (item.size() > 0 && !item.objectName().endsWith("/")) {
-                                    final String filename = extractFilenameFromObjectName(item.objectName());
-
-                                    boolean matches = true;
-                                    if (StringUtils.isNotBlank(searchPattern)) {
-                                        matches = filename.toLowerCase().contains(searchPattern.toLowerCase());
-                                    }
-
-                                    if (matches) {
-                                        total++;
-
-                                        if (matchesFileType(filename, "images")) {
-                                            images++;
-                                        } else if (matchesFileType(filename, "documents")) {
-                                            documents++;
-                                        }
-                                    }
-                                }
-                            } catch (final ErrorResponseException | InsufficientDataException | InternalException |
-                                           InvalidKeyException | InvalidResponseException | IOException |
-                                           NoSuchAlgorithmException |
-                                           ServerException | XmlParserException e) {
-                                log.error("Error processing file result for user: {}", username, e);
-                                throw new CustomRunTimeException("Failed to process file result", e);
-                            }
-                        }
-
-                        return new FileCountsResult(total, images, documents);
-                    })
-                    .subscribe().with(emitter::complete, emitter::fail);
+            while (iterator.hasNext()) {
+                final S3Object item = iterator.next();
+                if (item.size() <= 0 || item.key().endsWith("/")) {
+                    continue;
+                }
+                final String filename = extractFilenameFromObjectName(item.key());
+                if (StringUtils.isNotBlank(searchPattern)
+                        && !filename.toLowerCase().contains(searchPattern.toLowerCase())) {
+                    continue;
+                }
+                total++;
+                if (matchesFileType(filename, "images")) {
+                    images++;
+                } else if (matchesFileType(filename, "documents")) {
+                    documents++;
+                }
+            }
+            return new FileCountsResult(total, images, documents);
         });
     }
 
-    private FileInfoDto mapFile(final Result<Item> result) throws ErrorResponseException, InsufficientDataException, InternalException, InvalidKeyException, InvalidResponseException, IOException, NoSuchAlgorithmException, ServerException, XmlParserException {
-        final Item item = result.get();
-
-        if (item.size() > 0 && !item.objectName().endsWith("/")) {
-            final String objectName = item.objectName();
-            final String filename = extractFilenameFromObjectName(objectName);
-            final String uuid = extractUuidFromObjectName(objectName);
-            final String presignedUrl = this.generatePresignedUrl(objectName);
-
-            return new FileInfoDto(
-                    objectName,
-                    filename,
-                    item.size(),
-                    Date.from(item.lastModified().toInstant()),
-                    presignedUrl,
-                    uuid
-            );
+    private FileInfoDto mapFile(final S3Object item) {
+        if (item.size() <= 0 || item.key().endsWith("/")) {
+            return null;
         }
-        return null;
+        final String objectName = item.key();
+        return new FileInfoDto(
+                objectName,
+                extractFilenameFromObjectName(objectName),
+                item.size(),
+                Date.from(item.lastModified()),
+                this.presignGet(objectName, false),
+                extractUuidFromObjectName(objectName)
+        );
     }
 
     /**
-     * Generate a presigned GET URL for a private object.
-     * The URL is time-limited (default 1 hour) and allows the React frontend
-     * to access the file directly without exposing credentials or making the bucket public.
-     *
-     * @param objectName the object key inside the bucket
-     * @return a presigned URL valid for {@code presignedUrlExpiry} seconds
+     * Everything the browser needs to upload one file directly to the storage.
      */
-    private String generatePresignedUrl(final String objectName) {
-        try {
-            return this.s3Client.getPresignedObjectUrl(
-                    GetPresignedObjectUrlArgs.builder()
-                            .method(Method.GET)
-                            .bucket(this.bucket)
-                            .object(objectName)
-                            .expiry(this.presignedUrlExpiry, TimeUnit.SECONDS)
-                            .build()
-            );
-        } catch (final Exception e) {
-            log.error("Failed to generate presigned URL for object '{}': {}", objectName, e.getMessage());
-            throw new CustomRunTimeException("Failed to generate presigned URL for: " + objectName, e);
-        }
+    record UploadTicket(String uuid, String uploadUrl, String contentType, Instant expiresAt) {
     }
 
     /**
@@ -445,4 +447,3 @@ public class RustfsService {
     record FileCountsResult(int total, int images, int documents) {
     }
 }
-

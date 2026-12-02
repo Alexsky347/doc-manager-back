@@ -3,9 +3,7 @@
 # milliseconds and uses a fraction of the JVM memory, at the cost of a long
 # build (several minutes, ~6 GB of RAM). The build runs inside the image.
 #
-# Known limitation: the image builds, but the MinIO Java client fails at start-up
-# (it relies on reflection: "BucketExistsArgs must have no argument constructor").
-# Replacing it with the Quarkus S3 extension, which supports native, fixes it.
+# Measured on the full stack: starts in ~0.1 s with ~25 MB of RAM (JVM: ~3 s, ~290 MB).
 #
 #   podman build -f src/main/docker/Dockerfile.native -t doc-manager-backend:native .
 #   BACKEND_DOCKERFILE=Dockerfile.native ./dev.sh full
