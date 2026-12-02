@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalInt;
 
@@ -13,6 +14,9 @@ import java.util.OptionalInt;
 public interface GrpcConfig {
   @Valid
   Rustfs rustfs();
+
+  @Valid
+  Files files();
 
   interface Rustfs {
     /**
@@ -47,5 +51,25 @@ public interface GrpcConfig {
     @Positive
     @WithDefault("5368709120")
     long maxUploadSize();
+
+    /**
+     * Create the bucket and import objects missing from the database at start-up.
+     */
+    @WithDefault("true")
+    boolean initAtStart();
+  }
+
+  interface Files {
+    /**
+     * How long files stay in the trash before being deleted for good.
+     */
+    @WithDefault("P30D")
+    Duration trashRetention();
+
+    /**
+     * Delay after which upload URLs never used, or uploads never confirmed, are cleaned.
+     */
+    @WithDefault("P1D")
+    Duration pendingUploadExpiry();
   }
 }

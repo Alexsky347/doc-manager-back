@@ -3,10 +3,7 @@ quarkus:
   devservices:
     enabled: false
 
-  # Hibernate ORM configuration
   hibernate-orm:
-    schema-management:
-      strategy: drop-and-create
     log:
       sql: true
 

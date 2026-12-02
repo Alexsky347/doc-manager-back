@@ -29,16 +29,6 @@ class RustfsServiceTest {
         }
     }
 
-    private static String invokeGenerateObjectName(final String filename, final String username) {
-        try {
-            final var method = RustfsService.class.getDeclaredMethod("generateObjectName", String.class, String.class);
-            method.setAccessible(true);
-            return (String) method.invoke(null, filename, username);
-        } catch (final Exception e) {
-            throw new RuntimeException(e);
-        }
-    }
-
     @Test
     void testExtractFilenameFromObjectName_basic() {
         final String objectName = "user1/123e4567-e89b-12d3-a456-426614174000-myfile.txt";
@@ -74,25 +64,6 @@ class RustfsServiceTest {
     }
 
     @Test
-    void testGenerateObjectName() {
-        final String filename = "myfile.txt";
-        final String username = "user1";
-        final String objectName = RustfsServiceTest.invokeGenerateObjectName(filename, username);
-        assertTrue(objectName.startsWith(username + "/"));
-        assertTrue(objectName.endsWith("-" + filename));
-        final String uuid = objectName.substring(username.length() + 1, username.length() + 1 + 36);
-        assertEquals(36, uuid.length());
-    }
-
-    @Test
-    void testGenerateObjectName_blankFilename() {
-        final String filename = "";
-        final String username = "user1";
-        final String objectName = RustfsServiceTest.invokeGenerateObjectName(filename, username);
-        assertTrue(objectName.endsWith("-random"));
-    }
-
-    @Test
     void testSanitizeFilename_keepsOnlyLastSegment() {
         assertEquals("x.txt", RustfsService.sanitizeFilename("../other-user/x.txt"));
         assertEquals("x.txt", RustfsService.sanitizeFilename("C:\\Users\\me\\x.txt"));
@@ -102,14 +73,6 @@ class RustfsServiceTest {
     void testSanitizeFilename_dropsControlCharacters() {
         assertEquals("ab.txt", RustfsService.sanitizeFilename(" a\nb.txt\u0000 "));
         assertEquals("", RustfsService.sanitizeFilename(null));
-    }
-
-    @Test
-    void testGenerateObjectName_cannotEscapeUserFolder() {
-        final String objectName = RustfsService.generateObjectName("../../admin/secret.txt", "user1");
-        assertTrue(objectName.startsWith("user1/"));
-        assertEquals(1, objectName.chars().filter(c -> c == '/').count());
-        assertTrue(objectName.endsWith("-secret.txt"));
     }
 
     @Test

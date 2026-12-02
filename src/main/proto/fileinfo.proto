@@ -8,8 +8,15 @@ package com.document.manager.backend.grpc.file_info;
 service FileService {
   // Upload: get a presigned URL, then PUT the file to it directly from the browser
   rpc CreateUploadUrl (CreateUploadUrlRequest) returns (CreateUploadUrlResponse);
+  // ... and confirm once the PUT succeeded: only then is the file listed
+  rpc ConfirmUpload (FileRef) returns (FileOperationResponse);
   rpc GetDownloadUrl (GetDownloadUrlRequest) returns (GetDownloadUrlResponse);
+  // Moves to the trash; files are deleted for good after the retention period
   rpc DeleteFile (FileDeleteRequest) returns (FileOperationResponse);
+  rpc RestoreFile (FileRef) returns (FileOperationResponse);
+  // Deletes a file in the trash for good
+  rpc PurgeFile (FileRef) returns (FileOperationResponse);
+  rpc EmptyTrash (EmptyTrashRequest) returns (FileOperationResponse);
   rpc RenameFile (FileRenameRequest) returns (FileOperationResponse);
   rpc ListUserFiles (ListUserFilesRequest) returns (ListUserFilesResponse);
   rpc GetFileCounts (GetFileCountsRequest) returns (GetFileCountsResponse);
@@ -45,6 +52,13 @@ message FileDeleteRequest {
   string uuid = 1;
 }
 
+message FileRef {
+  string uuid = 1;
+}
+
+message EmptyTrashRequest {
+}
+
 message FileRenameRequest {
   string uuid = 1;
   string newFilename = 2;
@@ -61,6 +75,7 @@ message ListUserFilesRequest {
   string filter = 3; // "all", "images", "documents"
   string last_uuid = 4; // Cursor for pagination - last UUID from previous page
   int32 limit = 5; // Number of items per page (default: 20)
+  bool trash = 6; // true: list the files in the trash
 }
 
 message FileInfo {
@@ -70,6 +85,7 @@ message FileInfo {
   int64 last_modified = 4; // timestamp in milliseconds
   string file_url = 5;
   string uuid = 6;
+  int64 deleted_at = 7; // timestamp in milliseconds, 0 when not in the trash
 }
 
 message ListUserFilesResponse {
@@ -87,4 +103,5 @@ message GetFileCountsResponse {
   int32 total = 1;
   int32 images = 2;
   int32 documents = 3;
+  int32 trash = 4; // files in the trash (search applied)
 }

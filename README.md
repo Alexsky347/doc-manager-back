@@ -1,12 +1,13 @@
 # gRPC File Management Backend
 
-A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3-compatible). Supports file upload and download, listing, search, filtering, pagination, and statistics. File contents never go through the backend: the browser uploads and downloads them directly with presigned URLs, and the bucket stays private. Designed for integration with modern web or mobile frontends.
+A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3-compatible). Supports file upload and download, listing, search, filtering, pagination, and statistics. File contents never go through the backend: the browser uploads and downloads them directly with presigned URLs, and the bucket stays private. File metadata (names, owners, trash) is in PostgreSQL; objects uploaded before it existed are imported at start-up. Designed for integration with modern web or mobile frontends.
 
 ## Features
 - User-based file storage (RustFS, any S3-compatible storage works)
 - gRPC API for file operations:
   - Upload and download through presigned URLs (up to 5 GiB), delete, rename
   - List files with search, filter, pagination, and cursor
+  - Trash: deleted files can be restored for 30 days (`TRASH_RETENTION`), then are deleted for good
   - File statistics (counts by type, search-aware)
 - One Compose file for the local environment (PostgreSQL, Keycloak, RustFS, Envoy)
 - JVM or native (GraalVM/Mandrel) container images, built from sources
@@ -96,10 +97,11 @@ message GetFileCountsRequest {
   ```sh
   ./gradlew clean build
   ```
-- Run tests (if available):
+- Run tests:
   ```sh
   ./gradlew test
   ```
+  `FileCatalogTest` starts a throwaway PostgreSQL with Testcontainers (Docker or Podman needed). Database schema: Flyway migrations in `src/main/resources/db/migration`, applied at start-up.
 - Container files: `src/main/docker/` (Dockerfiles, Keycloak realm, Envoy, PostgreSQL init)
 
 ## License
