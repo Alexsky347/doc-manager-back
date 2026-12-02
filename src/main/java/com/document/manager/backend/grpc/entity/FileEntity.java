@@ -1,29 +1,68 @@
 package com.document.manager.backend.grpc.entity;
 
-import jakarta.persistence.*;
+import io.quarkus.hibernate.orm.panache.PanacheEntityBase;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
+import java.util.UUID;
 
+/**
+ * Metadata of a stored file. The content is in the object storage under {@link #objectKey};
+ * renaming or trashing a file only changes this row. Schema: db/migration.
+ */
 @Entity
 @Table(name = "files")
 @Getter
 @Setter
 @ToString
-public class FileEntity {
+public class FileEntity extends PanacheEntityBase {
 
   @Id
-  @SequenceGenerator(name = "files_id_seq", allocationSize = 1)
-  @GeneratedValue(generator = "files_id_seq")
-  private Long id;
+  private UUID id;
 
-  private String name;
-  private String url;
+  /** Keycloak username of the owner. */
+  @Column(nullable = false)
+  private String owner;
+
+  @Column(nullable = false)
+  private String filename;
+
+  @Column(name = "object_key", nullable = false, unique = true)
+  private String objectKey;
+
+  @Column(nullable = false)
   private long size;
+
+  @Column(name = "content_type", nullable = false)
   private String contentType;
-  private LocalDateTime createdDate;
-  private LocalDateTime lastModifiedDate;
-  private String userId;
+
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false)
+  private FileCategory category;
+
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false)
+  private FileStatus status;
+
+  @Column(name = "created_at", nullable = false)
+  private Instant createdAt;
+
+  @Column(name = "updated_at", nullable = false)
+  private Instant updatedAt;
+
+  /** Set when the file is in the trash. */
+  @Column(name = "deleted_at")
+  private Instant deletedAt;
+
+  public boolean isTrashed() {
+    return this.deletedAt != null;
+  }
 }

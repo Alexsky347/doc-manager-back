@@ -34,18 +34,20 @@ quarkus:
           paths: /internal/*
           policy: permit
 
-  # PostgreSQL (reactive)
+  # PostgreSQL: connection in the "%dev,prod" section at the end, so that tests
+  # get a throwaway database from Dev Services
   datasource:
     db-kind: postgresql
-    username: ${DB_USERNAME:doc_manager}
-    password: ${DB_PASSWORD}
-    reactive:
-      url: ${DB_URL:vertx-reactive:postgresql://localhost:5432/doc_manager}
 
-  # Hibernate ORM configuration
+  # The schema belongs to Flyway (src/main/resources/db/migration), Hibernate only checks it
+  flyway:
+    migrate-at-start: true
+    # Databases created before Flyway hold Hibernate-generated tables: V1 replaces them
+    baseline-on-migrate: true
+    baseline-version: 0
   hibernate-orm:
     schema-management:
-      strategy: ${DB_SCHEMA_STRATEGY:update}
+      strategy: validate
 
   # OpenAPI configuration
   smallrye-openapi:
@@ -95,3 +97,18 @@ grpc-file:
     public-url: ${RUSTFS_PUBLIC_URL:}
     presigned-url-expiry: ${RUSTFS_PRESIGNED_EXPIRY:3600}  # 1 hour in seconds
     max-upload-size: ${MAX_UPLOAD_SIZE:5368709120}  # 5 GiB
+    # Create the bucket and import objects missing from the database at start-up
+    init-at-start: true
+  files:
+    # Files stay in the trash this long before being deleted for good
+    trash-retention: ${TRASH_RETENTION:P30D}
+    # Upload URLs never used (or uploads never confirmed) are cleaned after this delay
+    pending-upload-expiry: P1D
+
+"%dev,prod":
+  quarkus:
+    datasource:
+      username: ${DB_USERNAME:doc_manager}
+      password: ${DB_PASSWORD}
+      jdbc:
+        url: ${DB_URL:jdbc:postgresql://localhost:5432/doc_manager}

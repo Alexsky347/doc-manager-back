@@ -11,7 +11,7 @@ services:
       context: .
       dockerfile: src/main/docker/${BACKEND_DOCKERFILE:-Dockerfile.jvm}
     environment:
-      DB_URL: vertx-reactive:postgresql://postgres:5432/${APP_DB_NAME:-doc_manager}
+      DB_URL: jdbc:postgresql://postgres:5432/${APP_DB_NAME:-doc_manager}
       DB_USERNAME: ${POSTGRES_USER}
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       OIDC_AUTH_SERVER_URL: http://keycloak:8080/realms/${KEYCLOAK_REALM:-doc-manager-realme}
