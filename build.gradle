@@ -55,6 +55,10 @@ java {
 
 test {
     systemProperty "java.util.logging.manager", "org.jboss.logmanager.LogManager"
+    // Storage settings for @QuarkusTest (no storage is contacted)
+    environment "RUSTFS_ACCESS_KEY", "test"
+    environment "RUSTFS_SECRET_KEY", "test-secret"
+    environment "STORAGE_INIT_AT_START", "false"
 }
 
 compileJava {
