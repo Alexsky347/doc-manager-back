@@ -3,6 +3,7 @@ package com.document.manager.backend.grpc.service;
 import com.document.manager.backend.grpc.config.GrpcConfig;
 import com.document.manager.backend.grpc.entity.FileEntity;
 import com.document.manager.backend.grpc.entity.FolderEntity;
+import com.document.manager.backend.grpc.entity.ThumbnailState;
 import io.quarkus.runtime.StartupEvent;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -54,7 +55,8 @@ public class FileMaintenance {
         final Set<String> known = this.catalog.objectKeys();
         final AtomicInteger imported = new AtomicInteger();
         this.storage.forEachObject(object -> {
-            if (object.size() > 0 && !known.contains(object.key())) {
+            if (object.size() > 0 && !known.contains(object.key())
+                    && !object.key().startsWith(RustfsService.THUMBNAIL_PREFIX)) {
                 this.catalog.importObject(object.key(), object.size(), object.lastModified());
                 imported.incrementAndGet();
             }
@@ -89,7 +91,7 @@ public class FileMaintenance {
      * the next run retries.
      */
     void purge(final FileEntity file) {
-        this.storage.delete(file.getObjectKey());
+        this.deleteContent(file);
         this.catalog.delete(file.getId());
     }
 
@@ -98,7 +100,14 @@ public class FileMaintenance {
      * first: a failure leaves the rows and the next run retries.
      */
     void purgeFolder(final UUID folderId) {
-        this.folders.filesTrashedWith(folderId).forEach(file -> this.storage.delete(file.getObjectKey()));
+        this.folders.filesTrashedWith(folderId).forEach(this::deleteContent);
         this.folders.delete(folderId);
+    }
+
+    private void deleteContent(final FileEntity file) {
+        this.storage.delete(file.getObjectKey());
+        if (file.getThumbnail() == ThumbnailState.READY) {
+            this.storage.delete(RustfsService.thumbnailKey(file.getId()));
+        }
     }
 }

@@ -3,6 +3,7 @@ package com.document.manager.backend.grpc.service;
 import com.document.manager.backend.grpc.entity.FileCategory;
 import com.document.manager.backend.grpc.entity.FileEntity;
 import com.document.manager.backend.grpc.entity.FileStatus;
+import com.document.manager.backend.grpc.entity.ThumbnailState;
 import io.quarkus.panache.common.Parameters;
 import io.quarkus.panache.common.Sort;
 import jakarta.annotation.Nullable;
@@ -258,6 +259,27 @@ public class FileCatalog {
                         trashedBefore, FileStatus.PENDING, pendingBefore)
                 .range(0, PURGE_BATCH - 1)
                 .list();
+    }
+
+    /**
+     * Uploaded images (trash included) whose thumbnail is not made yet, oldest first.
+     */
+    @Transactional
+    public List<FileEntity> withoutThumbnail(final int limit) {
+        return FileEntity.<FileEntity>find("thumbnail is null and category = ?1 and status = ?2",
+                        Sort.by("createdAt"), FileCategory.IMAGE, FileStatus.ACTIVE)
+                .range(0, limit - 1)
+                .list();
+    }
+
+    /**
+     * @return false when the file no longer exists
+     */
+    @Transactional
+    public boolean setThumbnail(final UUID id, final ThumbnailState state) {
+        final Optional<FileEntity> file = FileEntity.findByIdOptional(id);
+        file.ifPresent(found -> found.setThumbnail(state));
+        return file.isPresent();
     }
 
     @Transactional

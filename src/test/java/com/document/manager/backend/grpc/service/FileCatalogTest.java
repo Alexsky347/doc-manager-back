@@ -3,6 +3,7 @@ package com.document.manager.backend.grpc.service;
 import com.document.manager.backend.grpc.entity.FileCategory;
 import com.document.manager.backend.grpc.entity.FileEntity;
 import com.document.manager.backend.grpc.entity.FolderEntity;
+import com.document.manager.backend.grpc.entity.ThumbnailState;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
@@ -175,6 +176,19 @@ class FileCatalogTest {
         assertEquals(this.allPages(FileSort.NEWEST).reversed(), this.allPages(FileSort.OLDEST));
         assertEquals(FileSort.NEWEST, FileSort.fromRequest("unknown"));
         assertEquals(FileSort.NAME_DESC, FileSort.fromRequest("name_desc"));
+    }
+
+    @Test
+    void imagesWaitForTheirThumbnailUntilOneIsRecorded() {
+        final FileEntity image = this.uploaded("alice", "photo.jpg");
+        this.uploaded("alice", "notes.txt");
+        this.catalog.createPending("alice", null, "not-yet.png", 10, "image/png");
+
+        assertEquals(List.of(image.getId()), this.catalog.withoutThumbnail(10).stream().map(FileEntity::getId).toList());
+
+        assertTrue(this.catalog.setThumbnail(image.getId(), ThumbnailState.READY));
+        assertTrue(this.catalog.withoutThumbnail(10).isEmpty());
+        assertFalse(this.catalog.setThumbnail(UUID.randomUUID(), ThumbnailState.NONE));
     }
 
     @Test

@@ -18,6 +18,9 @@ public interface GrpcConfig {
   @Valid
   Files files();
 
+  @Valid
+  Thumbnails thumbnails();
+
   interface Rustfs {
     /**
      * S3 endpoint as reached by the backend.
@@ -71,5 +74,21 @@ public interface GrpcConfig {
      */
     @WithDefault("P1D")
     Duration pendingUploadExpiry();
+  }
+
+  interface Thumbnails {
+    /**
+     * Longest side of a thumbnail, in pixels.
+     */
+    @Positive
+    @WithDefault("640")
+    int maxSide();
+
+    /**
+     * Images bigger than this, in bytes, get no thumbnail: they would be read into memory.
+     */
+    @Positive
+    @WithDefault("52428800")
+    long maxSourceSize();
   }
 }
