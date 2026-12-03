@@ -147,6 +147,36 @@ class FileCatalogTest {
         assertEquals(uploadedAt, files.getFirst().getCreatedAt());
     }
 
+    private List<String> allPages(final FileSort sort) {
+        final List<String> names = new java.util.ArrayList<>();
+        UUID cursor = null;
+        FileCatalog.Page page;
+        do {
+            page = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, cursor, 2, sort));
+            names.addAll(names(page));
+            cursor = page.files().isEmpty() ? null : page.files().getLast().getId();
+        } while (page.hasMore());
+        return names;
+    }
+
+    @Test
+    void everyOrderPagesWithoutGapsOrDuplicates() {
+        for (final String name : List.of("b.txt", "a.txt", "d.txt", "c.txt", "e.txt")) {
+            final FileEntity file = this.catalog.createPending("alice", null, name, name.charAt(0) * 10L, "text/plain");
+            this.catalog.activate(file.getId());
+        }
+        // Same size: the id decides, pages must still not overlap
+        this.catalog.activate(this.catalog.createPending("alice", null, "f.txt", 970, "text/plain").getId());
+
+        assertEquals(List.of("a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt"), this.allPages(FileSort.NAME));
+        assertEquals(6, this.allPages(FileSort.LARGEST).size());
+        assertEquals("e.txt", this.allPages(FileSort.LARGEST).getFirst());
+        assertEquals(6, new java.util.HashSet<>(this.allPages(FileSort.SMALLEST)).size());
+        assertEquals(this.allPages(FileSort.NEWEST).reversed(), this.allPages(FileSort.OLDEST));
+        assertEquals(FileSort.NEWEST, FileSort.fromRequest("unknown"));
+        assertEquals(FileSort.NAME_DESC, FileSort.fromRequest("name_desc"));
+    }
+
     @Test
     void likePatternEscapesWildcards() {
         assertEquals("%100\\%\\_a\\\\b%", FileCatalog.likePattern("100%_A\\b"));

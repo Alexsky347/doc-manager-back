@@ -96,6 +96,7 @@ message ListUserFilesRequest {
   int32 limit = 5; // Number of items per page (default: 20)
   bool trash = 6; // true: list the files in the trash
   string folder_uuid = 7; // folder to list, empty: the root (ignored with search, filter or trash)
+  string sort = 8; // newest (default), oldest, name, name_desc, largest, smallest
 }
 
 message FileInfo {

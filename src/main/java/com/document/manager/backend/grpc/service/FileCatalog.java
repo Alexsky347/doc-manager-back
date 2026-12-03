@@ -101,6 +101,7 @@ public class FileCatalog {
      *     <li>search or category filter: matching files of every folder;</li>
      *     <li>otherwise: the files of one folder ({@code folderId} null: the root).</li>
      * </ul>
+     * Ordered by {@code sort}, newest first by default.
      * Keyset pagination: the page starts after {@code afterId}, so files added meanwhile do
      * not shift the next pages.
      */
@@ -137,13 +138,13 @@ public class FileCatalog {
         if (afterId != null) {
             final Optional<FileEntity> cursor = this.find(owner, afterId);
             if (cursor.isPresent()) {
-                query.append(" and (createdAt < :cursorDate or (createdAt = :cursorDate and id < :cursorId))");
-                params.and("cursorDate", cursor.get().getCreatedAt()).and("cursorId", afterId);
+                query.append(" and ").append(request.sort().afterCursor());
+                params.and("cursorValue", request.sort().cursorValue(cursor.get())).and("cursorId", afterId);
             }
         }
 
         final List<FileEntity> files = FileEntity.<FileEntity>find(query.toString(),
-                        Sort.descending("createdAt", "id"), params)
+                        request.sort().toSort(), params)
                 .range(0, limit) // one more than asked: tells whether there is a next page
                 .list();
         final boolean hasMore = files.size() > limit;
@@ -305,7 +306,12 @@ public class FileCatalog {
      * What to list, see {@link #list}.
      */
     public record FileQuery(boolean trash, @Nullable String search, @Nullable FileCategory category,
-                            @Nullable UUID folderId, @Nullable UUID afterId, int limit) {
+                            @Nullable UUID folderId, @Nullable UUID afterId, int limit, FileSort sort) {
+
+        public FileQuery(final boolean trash, @Nullable final String search, @Nullable final FileCategory category,
+                         @Nullable final UUID folderId, @Nullable final UUID afterId, final int limit) {
+            this(trash, search, category, folderId, afterId, limit, FileSort.NEWEST);
+        }
 
         /**
          * Search and category filters look into every folder.
