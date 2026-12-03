@@ -2,6 +2,7 @@ package com.document.manager.backend.grpc.service;
 
 import com.document.manager.backend.grpc.config.GrpcConfig;
 import com.document.manager.backend.grpc.entity.FileEntity;
+import com.document.manager.backend.grpc.entity.FolderEntity;
 import io.quarkus.runtime.StartupEvent;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -12,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -25,12 +27,15 @@ public class FileMaintenance {
 
     private final RustfsService storage;
     private final FileCatalog catalog;
+    private final FolderCatalog folders;
     private final GrpcConfig config;
 
     @Inject
-    FileMaintenance(final RustfsService storage, final FileCatalog catalog, final GrpcConfig config) {
+    FileMaintenance(final RustfsService storage, final FileCatalog catalog, final FolderCatalog folders,
+                    final GrpcConfig config) {
         this.storage = storage;
         this.catalog = catalog;
+        this.folders = folders;
         this.config = config;
     }
 
@@ -65,14 +70,17 @@ public class FileMaintenance {
         final Instant trashedBefore = now.minus(this.config.files().trashRetention());
         final Instant pendingBefore = now.minus(this.config.files().pendingUploadExpiry());
 
+        final List<FolderEntity> expiredFolders = this.folders.expired(trashedBefore);
+        expiredFolders.forEach(folder -> this.purgeFolder(folder.getId()));
+        int purged = expiredFolders.size();
+
         List<FileEntity> batch;
-        int purged = 0;
         while (!(batch = this.catalog.expired(trashedBefore, pendingBefore)).isEmpty()) {
             batch.forEach(this::purge);
             purged += batch.size();
         }
         if (purged > 0) {
-            log.info("Deleted {} expired file(s)", purged);
+            log.info("Deleted {} expired file(s) and folder(s)", purged);
         }
     }
 
@@ -83,5 +91,14 @@ public class FileMaintenance {
     void purge(final FileEntity file) {
         this.storage.delete(file.getObjectKey());
         this.catalog.delete(file.getId());
+    }
+
+    /**
+     * Deletes for good a folder deleted on its own, with what was trashed with it. Contents
+     * first: a failure leaves the rows and the next run retries.
+     */
+    void purgeFolder(final UUID folderId) {
+        this.folders.filesTrashedWith(folderId).forEach(file -> this.storage.delete(file.getObjectKey()));
+        this.folders.delete(folderId);
     }
 }

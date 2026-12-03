@@ -2,7 +2,10 @@ package com.document.manager.backend.grpc.service;
 
 import com.document.manager.backend.grpc.entity.FileCategory;
 import com.document.manager.backend.grpc.entity.FileEntity;
+import com.document.manager.backend.grpc.entity.FolderEntity;
 import io.quarkus.example.CreateUploadUrlRequest;
+import io.quarkus.example.CreateFolderRequest;
+import io.quarkus.example.CreateFolderResponse;
 import io.quarkus.example.CreateUploadUrlResponse;
 import io.quarkus.example.EmptyTrashRequest;
 import io.quarkus.example.FileDeleteRequest;
@@ -11,12 +14,15 @@ import io.quarkus.example.FileOperationResponse;
 import io.quarkus.example.FileRef;
 import io.quarkus.example.FileRenameRequest;
 import io.quarkus.example.FileService;
+import io.quarkus.example.FolderInfo;
 import io.quarkus.example.GetDownloadUrlRequest;
 import io.quarkus.example.GetDownloadUrlResponse;
 import io.quarkus.example.GetFileCountsRequest;
 import io.quarkus.example.GetFileCountsResponse;
 import io.quarkus.example.ListUserFilesRequest;
 import io.quarkus.example.ListUserFilesResponse;
+import io.quarkus.example.MoveRequest;
+import io.quarkus.example.RenameFolderRequest;
 import io.quarkus.grpc.GrpcService;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.common.annotation.RunOnVirtualThread;
@@ -50,14 +56,16 @@ public class FileInfoService implements FileService {
 
     private final RustfsService storage;
     private final FileCatalog catalog;
+    private final FolderCatalog folders;
     private final FileMaintenance maintenance;
     private final SecurityIdentity identity;
 
     @Inject
-    public FileInfoService(final RustfsService storage, final FileCatalog catalog,
+    public FileInfoService(final RustfsService storage, final FileCatalog catalog, final FolderCatalog folders,
                            final FileMaintenance maintenance, final SecurityIdentity identity) {
         this.storage = storage;
         this.catalog = catalog;
+        this.folders = folders;
         this.maintenance = maintenance;
         this.identity = identity;
     }
@@ -71,6 +79,9 @@ public class FileInfoService implements FileService {
             return Uni.createFrom().item(action.get());
         } catch (final SecurityException e) {
             throw e;
+        } catch (final CatalogException e) {
+            log.debug("{} refused: {}", operation, e.getMessage(), e);
+            return Uni.createFrom().item(failure.apply(e.getMessage()));
         } catch (final Exception e) {
             final String errorId = UUID.randomUUID().toString();
             log.error("{} failed, errorId[{}]", operation, errorId, e);
@@ -126,7 +137,9 @@ public class FileInfoService implements FileService {
             final String filename = StringUtils.defaultIfBlank(RustfsService.sanitizeFilename(request.getFilename()), "file");
             final String contentType = StringUtils.defaultIfBlank(request.getContentType(), "application/octet-stream");
 
-            final FileEntity file = this.catalog.createPending(this.getUsername(), filename, size, contentType);
+            final String owner = this.getUsername();
+            final UUID folderId = this.optionalFolder(owner, request.getFolderUuid());
+            final FileEntity file = this.catalog.createPending(owner, folderId, filename, size, contentType);
             final RustfsService.UploadTicket ticket = this.storage.presignUpload(file.getObjectKey(), size, contentType);
             return CreateUploadUrlResponse.newBuilder()
                     .setSuccess(true)
@@ -233,9 +246,12 @@ public class FileInfoService implements FileService {
     @Override
     public Uni<FileOperationResponse> emptyTrash(final EmptyTrashRequest request) {
         return respond("Empty trash", () -> {
-            final List<FileEntity> trash = this.catalog.trashOf(this.getUsername());
+            final String owner = this.getUsername();
+            final List<FileEntity> trash = this.catalog.trashOf(owner);
             trash.forEach(this.maintenance::purge);
-            return result(true, trash.size() + " file(s) deleted for good");
+            final List<FolderEntity> trashedFolders = this.folders.trashOf(owner);
+            trashedFolders.forEach(folder -> this.maintenance.purgeFolder(folder.getId()));
+            return result(true, (trash.size() + trashedFolders.size()) + " item(s) deleted for good");
         }, FileInfoService::failed);
     }
 
@@ -267,17 +283,150 @@ public class FileInfoService implements FileService {
     @Override
     public Uni<ListUserFilesResponse> listUserFiles(final ListUserFilesRequest request) {
         return respond("List files", () -> {
+            final String owner = this.getUsername();
             final int limit = request.getLimit() > 0 ? Math.min(request.getLimit(), MAX_PAGE_SIZE) : 20;
-            final FileCatalog.Page page = this.catalog.list(this.getUsername(), request.getTrash(),
-                    request.getSearch(), FileCategory.fromFilter(request.getFilter()),
-                    FileCatalog.parseUuid(request.getLastUuid()).orElse(null), limit);
+            final UUID folderId = this.optionalFolder(owner, request.getFolderUuid());
+            final UUID afterId = FileCatalog.parseUuid(request.getLastUuid()).orElse(null);
+            final FileCatalog.FileQuery query = new FileCatalog.FileQuery(request.getTrash(), request.getSearch(),
+                    FileCategory.fromFilter(request.getFilter()), folderId, afterId, limit);
+            final FileCatalog.Page page = this.catalog.list(owner, query);
 
-            return ListUserFilesResponse.newBuilder()
+            final ListUserFilesResponse.Builder response = ListUserFilesResponse.newBuilder()
                     .setSuccess(true)
                     .setHasMore(page.hasMore())
-                    .addAllFiles(page.files().stream().map(this::toFileInfo).toList())
-                    .build();
+                    .addAllFiles(page.files().stream().map(this::toFileInfo).toList());
+            // Folders come first, on the first page only
+            if (afterId == null) {
+                final List<FolderEntity> shownFolders = request.getTrash() ? this.folders.trashOf(owner)
+                        : query.isFlat() ? List.of() : this.folders.children(owner, folderId);
+                response.addAllFolders(shownFolders.stream().map(FileInfoService::toFolderInfo).toList());
+            }
+            if (folderId != null && !request.getTrash() && !query.isFlat()) {
+                response.addAllPath(this.folders.path(owner, folderId).stream().map(FileInfoService::toFolderInfo).toList());
+            }
+            return response.build();
         }, message -> ListUserFilesResponse.newBuilder().setSuccess(false).setMessage(message).build());
+    }
+
+    private static FolderInfo toFolderInfo(final FolderEntity folder) {
+        return FolderInfo.newBuilder()
+                .setUuid(folder.getId().toString())
+                .setName(folder.getName())
+                .setParentUuid(folder.getParentId() == null ? "" : folder.getParentId().toString())
+                .setCreatedAt(folder.getCreatedAt().toEpochMilli())
+                .setDeletedAt(folder.isTrashed() ? folder.getDeletedAt().toEpochMilli() : 0)
+                .build();
+    }
+
+    /**
+     * Folder designated by a request field: null when empty (the root). A folder that is
+     * not one of the user's, or is in the trash, is refused.
+     */
+    private UUID optionalFolder(final String owner, final String uuid) {
+        if (StringUtils.isBlank(uuid)) {
+            return null;
+        }
+        return FileCatalog.parseUuid(uuid)
+                .filter(id -> FolderCatalog.isActive(owner, id))
+                .orElseThrow(() -> new CatalogException("Folder not found"));
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<CreateFolderResponse> createFolder(final CreateFolderRequest request) {
+        return respond("Create folder", () -> {
+            final String owner = this.getUsername();
+            final FolderEntity folder = this.folders.create(owner, this.optionalFolder(owner, request.getParentUuid()),
+                    request.getName());
+            return CreateFolderResponse.newBuilder()
+                    .setSuccess(true)
+                    .setMessage("Folder created")
+                    .setFolder(toFolderInfo(folder))
+                    .build();
+        }, message -> CreateFolderResponse.newBuilder().setSuccess(false).setMessage(message).build());
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> renameFolder(final RenameFolderRequest request) {
+        return respond("Rename folder", () -> FileCatalog.parseUuid(request.getUuid())
+                        .filter(id -> this.folders.rename(this.getUsername(), id, request.getName()))
+                        .map(id -> result(true, "Folder renamed"))
+                        .orElseGet(() -> failed("Folder not found")),
+                FileInfoService::failed);
+    }
+
+    /**
+     * Moves a folder and everything under it to the trash.
+     */
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> deleteFolder(final FileRef request) {
+        return respond("Delete folder", () -> FileCatalog.parseUuid(request.getUuid())
+                        .filter(id -> this.folders.trash(this.getUsername(), id))
+                        .map(id -> result(true, "Folder moved to the trash"))
+                        .orElseGet(() -> failed("Folder not found")),
+                FileInfoService::failed);
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> restoreFolder(final FileRef request) {
+        return respond("Restore folder", () -> FileCatalog.parseUuid(request.getUuid())
+                        .filter(id -> this.folders.restore(this.getUsername(), id))
+                        .map(id -> result(true, "Folder restored"))
+                        .orElseGet(() -> failed("Folder not found in the trash")),
+                FileInfoService::failed);
+    }
+
+    /**
+     * Deletes for good a folder in the trash, with what was trashed with it.
+     */
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> purgeFolder(final FileRef request) {
+        return respond("Permanent folder delete", () -> FileCatalog.parseUuid(request.getUuid())
+                        .flatMap(id -> this.folders.find(this.getUsername(), id))
+                        .filter(folder -> folder.isTrashed() && folder.getTrashedBy() == null)
+                        .map(folder -> {
+                            this.maintenance.purgeFolder(folder.getId());
+                            return result(true, "Folder deleted for good");
+                        })
+                        .orElseGet(() -> failed("Folder not found in the trash")),
+                FileInfoService::failed);
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> moveFile(final MoveRequest request) {
+        return respond("Move file", () -> {
+            final String owner = this.getUsername();
+            final UUID folderId = this.optionalFolder(owner, request.getFolderUuid());
+            return FileCatalog.parseUuid(request.getUuid())
+                    .filter(id -> this.catalog.move(owner, id, folderId))
+                    .map(id -> result(true, "File moved"))
+                    .orElseGet(() -> failed(NOT_FOUND));
+        }, FileInfoService::failed);
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> moveFolder(final MoveRequest request) {
+        return respond("Move folder", () -> {
+            final String owner = this.getUsername();
+            final UUID parentId = this.optionalFolder(owner, request.getFolderUuid());
+            return FileCatalog.parseUuid(request.getUuid())
+                    .filter(id -> this.folders.move(owner, id, parentId))
+                    .map(id -> result(true, "Folder moved"))
+                    .orElseGet(() -> failed("Folder not found"));
+        }, FileInfoService::failed);
     }
 
     private FileInfo toFileInfo(final FileEntity file) {
@@ -289,6 +438,7 @@ public class FileInfoService implements FileService {
                 .setLastModified(file.getCreatedAt().toEpochMilli())
                 .setFileUrl(this.storage.presignDownload(file.getObjectKey(), file.getFilename(), false))
                 .setDeletedAt(file.isTrashed() ? file.getDeletedAt().toEpochMilli() : 0)
+                .setFolderUuid(file.getFolderId() == null ? "" : file.getFolderId().toString())
                 .build();
     }
 

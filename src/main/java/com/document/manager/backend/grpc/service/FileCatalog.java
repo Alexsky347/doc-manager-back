@@ -51,12 +51,14 @@ public class FileCatalog {
      * Records a file about to be uploaded. It is not listed until {@link #activate} is called.
      */
     @Transactional
-    public FileEntity createPending(final String owner, final String filename, final long size, final String contentType) {
+    public FileEntity createPending(final String owner, @Nullable final UUID folderId, final String filename,
+                                    final long size, final String contentType) {
         final UUID id = UUID.randomUUID();
         final Instant now = Instant.now();
         final FileEntity file = new FileEntity();
         file.setId(id);
         file.setOwner(owner);
+        file.setFolderId(folderId);
         file.setFilename(filename);
         file.setObjectKey(owner + "/" + id);
         file.setSize(size);
@@ -93,16 +95,37 @@ public class FileCatalog {
     }
 
     /**
-     * One page of the user's files (or trash), newest first. Keyset pagination: the page
-     * starts after {@code afterId}, so files added meanwhile do not shift the next pages.
+     * One page of the user's files, newest first:
+     * <ul>
+     *     <li>trash: what was deleted on its own (files of a deleted folder come back with it);</li>
+     *     <li>search or category filter: matching files of every folder;</li>
+     *     <li>otherwise: the files of one folder ({@code folderId} null: the root).</li>
+     * </ul>
+     * Keyset pagination: the page starts after {@code afterId}, so files added meanwhile do
+     * not shift the next pages.
      */
     @Transactional
-    public Page list(final String owner, final boolean trash, @Nullable final String search,
-                     @Nullable final FileCategory category, @Nullable final UUID afterId, final int limit) {
-        final StringBuilder query = new StringBuilder("owner = :owner and status = :active and deletedAt is ")
-                .append(trash ? "not null" : "null");
+    public Page list(final String owner, final FileQuery request) {
+        final StringBuilder query = new StringBuilder("owner = :owner and status = :active");
         final Parameters params = Parameters.with("owner", owner).and("active", FileStatus.ACTIVE);
+        final String search = request.search();
+        final FileCategory category = request.category();
+        final UUID afterId = request.afterId();
+        final int limit = request.limit();
 
+        if (request.trash()) {
+            query.append(" and deletedAt is not null and trashedBy is null");
+        } else {
+            query.append(" and deletedAt is null");
+            if (!request.isFlat()) {
+                if (request.folderId() == null) {
+                    query.append(" and folderId is null");
+                } else {
+                    query.append(" and folderId = :folderId");
+                    params.and("folderId", request.folderId());
+                }
+            }
+        }
         if (StringUtils.isNotBlank(search)) {
             query.append(" and lower(filename) like :pattern escape '\\'");
             params.and("pattern", likePattern(search));
@@ -127,6 +150,10 @@ public class FileCatalog {
         return new Page(hasMore ? files.subList(0, limit) : files, hasMore);
     }
 
+    /**
+     * Files by category over every folder, and items in the trash (files and folders
+     * deleted on their own).
+     */
     @Transactional
     public Counts count(final String owner, @Nullable final String search) {
         final boolean searching = StringUtils.isNotBlank(search);
@@ -137,7 +164,16 @@ public class FileCatalog {
                 "select f.category, count(f) from FileEntity f " + filter
                         + " and f.deletedAt is null group by f.category", Object[].class);
         final var trashed = FileEntity.getEntityManager().createQuery(
-                "select count(f) from FileEntity f " + filter + " and f.deletedAt is not null", Long.class);
+                "select count(f) from FileEntity f " + filter
+                        + " and f.deletedAt is not null and f.trashedBy is null", Long.class);
+        final var trashedFolders = FileEntity.getEntityManager().createQuery(
+                "select count(f) from FolderEntity f where f.owner = :owner"
+                        + (searching ? " and lower(f.name) like :pattern escape '\\'" : "")
+                        + " and f.deletedAt is not null and f.trashedBy is null", Long.class);
+        trashedFolders.setParameter("owner", owner);
+        if (searching) {
+            trashedFolders.setParameter("pattern", likePattern(search));
+        }
         for (final var query : List.of(byCategory, trashed)) {
             query.setParameter("owner", owner).setParameter("active", FileStatus.ACTIVE);
             if (searching) {
@@ -151,7 +187,8 @@ public class FileCatalog {
         }
         final long total = counts.values().stream().mapToLong(Long::longValue).sum();
         return new Counts(total, counts.getOrDefault(FileCategory.IMAGE, 0L),
-                counts.getOrDefault(FileCategory.DOCUMENT, 0L), trashed.getSingleResult());
+                counts.getOrDefault(FileCategory.DOCUMENT, 0L),
+                trashed.getSingleResult() + trashedFolders.getSingleResult());
     }
 
     @Transactional
@@ -165,32 +202,58 @@ public class FileCatalog {
     }
 
     /**
-     * Moves a file to the trash, or takes it out ({@code trashed} false).
+     * Moves a file to the trash, or takes it out ({@code trashed} false). Only a file deleted
+     * on its own can be restored alone; restored into a folder that is gone, it goes to the root.
      */
     @Transactional
     public boolean setTrashed(final String owner, final UUID id, final boolean trashed) {
         return this.find(owner, id)
                 .filter(file -> file.isTrashed() != trashed)
+                .filter(file -> trashed || file.getTrashedBy() == null)
                 .map(file -> {
                     final Instant now = Instant.now();
                     file.setDeletedAt(trashed ? now : null);
                     file.setUpdatedAt(now);
+                    if (!trashed && file.getFolderId() != null && !FolderCatalog.isActive(owner, file.getFolderId())) {
+                        file.setFolderId(null);
+                    }
                     return true;
                 }).orElse(false);
     }
 
+    /**
+     * Moves a file into a folder ({@code folderId} null: the root).
+     */
     @Transactional
-    public List<FileEntity> trashOf(final String owner) {
-        return FileEntity.list("owner = ?1 and status = ?2 and deletedAt is not null", owner, FileStatus.ACTIVE);
+    public boolean move(final String owner, final UUID id, @Nullable final UUID folderId) {
+        if (folderId != null && !FolderCatalog.isActive(owner, folderId)) {
+            throw new CatalogException("Destination folder not found");
+        }
+        return this.find(owner, id)
+                .filter(file -> !file.isTrashed())
+                .map(file -> {
+                    file.setFolderId(folderId);
+                    file.setUpdatedAt(Instant.now());
+                    return true;
+                }).orElse(false);
     }
 
     /**
-     * Files to delete for good: in the trash since before {@code trashedBefore}, or uploads
-     * never confirmed since before {@code pendingBefore}. Bounded batch.
+     * Files deleted on their own (files of a deleted folder go with it).
+     */
+    @Transactional
+    public List<FileEntity> trashOf(final String owner) {
+        return FileEntity.list("owner = ?1 and status = ?2 and deletedAt is not null and trashedBy is null",
+                owner, FileStatus.ACTIVE);
+    }
+
+    /**
+     * Files to delete for good: deleted on their own since before {@code trashedBefore}, or
+     * uploads never confirmed since before {@code pendingBefore}. Bounded batch.
      */
     @Transactional
     public List<FileEntity> expired(final Instant trashedBefore, final Instant pendingBefore) {
-        return FileEntity.<FileEntity>find("deletedAt < ?1 or (status = ?2 and createdAt < ?3)",
+        return FileEntity.<FileEntity>find("(deletedAt < ?1 and trashedBy is null) or (status = ?2 and createdAt < ?3)",
                         trashedBefore, FileStatus.PENDING, pendingBefore)
                 .range(0, PURGE_BATCH - 1)
                 .list();
@@ -236,6 +299,20 @@ public class FileCatalog {
         file.setCreatedAt(lastModified);
         file.setUpdatedAt(lastModified);
         file.persist();
+    }
+
+    /**
+     * What to list, see {@link #list}.
+     */
+    public record FileQuery(boolean trash, @Nullable String search, @Nullable FileCategory category,
+                            @Nullable UUID folderId, @Nullable UUID afterId, int limit) {
+
+        /**
+         * Search and category filters look into every folder.
+         */
+        public boolean isFlat() {
+            return StringUtils.isNotBlank(this.search) || this.category != null;
+        }
     }
 
     public record Page(List<FileEntity> files, boolean hasMore) {
