@@ -13,7 +13,7 @@ import jakarta.ws.rs.core.MediaType;
 
 /**
  * Share links opened without an account. Errors: 404 for a link that does not work
- * (unknown, expired, revoked, file deleted), 403 for a wrong password.
+ * (unknown, expired, revoked, file deleted), 403 for a wrong password, 429 after too many.
  */
 @Path("/public/shares/{token}")
 @PermitAll
@@ -28,6 +28,16 @@ public class PublicShareResource {
         return this.shareAccess.view(token);
     }
 
+    /**
+     * Describes the file of a password-protected link, once the password is given.
+     */
+    @POST
+    @Path("/unlock")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public ShareAccess.SharedFileView unlock(@PathParam("token") final String token, final UnlockRequest request) {
+        return this.shareAccess.unlock(token, request == null ? null : request.password());
+    }
+
     @POST
     @Path("/access")
     @Consumes(MediaType.APPLICATION_JSON)
@@ -40,6 +50,9 @@ public class PublicShareResource {
      * @param inline true to display the file, false to download it
      */
     public record AccessRequest(String password, boolean inline) {
+    }
+
+    public record UnlockRequest(String password) {
     }
 
     public record AccessResponse(String url) {

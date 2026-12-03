@@ -78,7 +78,20 @@ class PublicShareResourceTest {
 
         given().when().get("/public/shares/" + token).then()
                 .statusCode(200)
-                .body("passwordRequired", equalTo(true));
+                .body("passwordRequired", equalTo(true))
+                .body("filename", nullValue())
+                .body("size", nullValue())
+                .body(not(containsString("secret.pdf")));
+        given().contentType(ContentType.JSON).body("{\"password\":\"wrong\"}")
+                .when().post("/public/shares/" + token + "/unlock").then()
+                .statusCode(403)
+                .body(not(containsString("secret.pdf")));
+        given().contentType(ContentType.JSON).body("{\"password\":\"s3cret-pass\"}")
+                .when().post("/public/shares/" + token + "/unlock").then()
+                .statusCode(200)
+                .body("filename", equalTo("secret.pdf"))
+                .body("size", equalTo(10))
+                .body("previewable", equalTo(true));
         given().contentType(ContentType.JSON).body("{\"password\":\"wrong\"}")
                 .when().post("/public/shares/" + token + "/access").then()
                 .statusCode(403)
