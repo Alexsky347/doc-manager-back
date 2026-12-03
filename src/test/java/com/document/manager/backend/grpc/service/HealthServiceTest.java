@@ -2,15 +2,20 @@ package com.document.manager.backend.grpc.service;
 
 import com.document.manager.backend.grpc.health.v1.HealthOuterClass.HealthCheckRequest;
 import com.document.manager.backend.grpc.health.v1.HealthOuterClass.HealthCheckResponse;
+import io.grpc.StatusRuntimeException;
 import io.smallrye.mutiny.Uni;
+import io.smallrye.mutiny.helpers.test.AssertSubscriber;
 import io.smallrye.mutiny.helpers.test.UniAssertSubscriber;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class HealthServiceTest {
 
-  private final HealthService healthService = new HealthService();
+  private final HealthService healthService = new HealthService(2, Duration.ofMillis(300));
 
   @Test
   void testCheckOverallHealth() {
@@ -80,5 +85,22 @@ class HealthServiceTest {
         responseUni.subscribe().withSubscriber(UniAssertSubscriber.create()).awaitItem().getItem();
 
     assertEquals(HealthCheckResponse.ServingStatus.UNKNOWN, response.getStatus());
+  }
+
+  @Test
+  void watchStreamsBeyondTheLimitAreRefusedUntilOneEnds() {
+    final HealthCheckRequest request = HealthCheckRequest.newBuilder().setService("").build();
+    final AssertSubscriber<HealthCheckResponse> first =
+        this.healthService.watch(request).subscribe().withSubscriber(AssertSubscriber.create(10));
+    final AssertSubscriber<HealthCheckResponse> second =
+        this.healthService.watch(request).subscribe().withSubscriber(AssertSubscriber.create(10));
+
+    final AssertSubscriber<HealthCheckResponse> third =
+        this.healthService.watch(request).subscribe().withSubscriber(AssertSubscriber.create(10));
+    assertInstanceOf(StatusRuntimeException.class, third.awaitFailure().getFailure());
+
+    first.cancel();
+    this.healthService.watch(request).subscribe().withSubscriber(AssertSubscriber.create(10)).assertNotTerminated();
+    second.awaitCompletion(Duration.ofSeconds(5));
   }
 }

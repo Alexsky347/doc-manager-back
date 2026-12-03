@@ -1,5 +1,6 @@
 package com.document.manager.backend.grpc.service;
 
+import com.document.manager.backend.grpc.config.GrpcConfig;
 import com.document.manager.backend.grpc.entity.FileCategory;
 import com.document.manager.backend.grpc.entity.FileEntity;
 import com.document.manager.backend.grpc.entity.FileStatus;
@@ -8,6 +9,7 @@ import io.quarkus.panache.common.Parameters;
 import io.quarkus.panache.common.Sort;
 import jakarta.annotation.Nullable;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import org.apache.commons.lang3.StringUtils;
 
@@ -28,6 +30,15 @@ import java.util.UUID;
 public class FileCatalog {
 
     private static final int PURGE_BATCH = 100;
+    // Serializes the uploads of one user, so that two at once cannot both pass the quota
+    private static final String LOCK_OWNER = "SELECT 1 FROM pg_advisory_xact_lock(hashtext(:owner))";
+
+    private final long userQuotaInBytes;
+
+    @Inject
+    FileCatalog(final GrpcConfig config) {
+        this.userQuotaInBytes = config.files().userQuotaInBytes();
+    }
 
     /**
      * {@code %}, {@code _} and {@code \} typed by the user are searched literally.
@@ -50,10 +61,17 @@ public class FileCatalog {
 
     /**
      * Records a file about to be uploaded. It is not listed until {@link #activate} is called.
+     * Refused when it would take the owner over their quota.
      */
     @Transactional
     public FileEntity createPending(final String owner, @Nullable final UUID folderId, final String filename,
                                     final long size, final String contentType) {
+        FileEntity.getEntityManager().createNativeQuery(LOCK_OWNER).setParameter("owner", owner).getSingleResult();
+        final long used = this.usedBytes(owner);
+        if (used + size > this.userQuotaInBytes) {
+            throw new CatalogException("Storage quota exceeded: " + used + " of " + this.userQuotaInBytes
+                    + " bytes used, " + size + " more requested");
+        }
         final UUID id = UUID.randomUUID();
         final Instant now = Instant.now();
         final FileEntity file = new FileEntity();
@@ -70,6 +88,17 @@ public class FileCatalog {
         file.setUpdatedAt(now);
         file.persist();
         return file;
+    }
+
+    /**
+     * Bytes {@code owner} holds: files, trash and uploads in progress.
+     */
+    @Transactional
+    public long usedBytes(final String owner) {
+        return FileEntity.getEntityManager()
+                .createQuery("select coalesce(sum(f.size), 0L) from FileEntity f where f.owner = :owner", Long.class)
+                .setParameter("owner", owner)
+                .getSingleResult();
     }
 
     @Transactional

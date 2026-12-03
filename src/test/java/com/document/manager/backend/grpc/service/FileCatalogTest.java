@@ -15,9 +15,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Against a real PostgreSQL started by Dev Services, schema from the Flyway migrations.
@@ -209,5 +207,17 @@ class FileCatalogTest {
     @Test
     void likePatternEscapesWildcards() {
         assertEquals("%100\\%\\_a\\\\b%", FileCatalog.likePattern("100%_A\\b"));
+    }
+
+    @Test
+    void uploadsBeyondTheQuotaAreRefused() {
+        // Default quota: 10 GiB, counting pending uploads
+        this.catalog.createPending("alice", null, "big.bin", 10L * 1024 * 1024 * 1024 - 10, "application/octet-stream");
+        this.catalog.createPending("alice", null, "fits.bin", 10, "application/octet-stream");
+
+        assertThrows(CatalogException.class,
+                () -> this.catalog.createPending("alice", null, "over.bin", 1, "application/octet-stream"));
+        assertEquals(10L * 1024 * 1024 * 1024, this.catalog.usedBytes("alice"));
+        this.catalog.createPending("bob", null, "other-user.bin", 1, "application/octet-stream");
     }
 }

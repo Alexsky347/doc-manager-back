@@ -103,6 +103,8 @@ grpc-file:
     trash-retention: ${TRASH_RETENTION:P30D}
     # Upload URLs never used (or uploads never confirmed) are cleaned after this delay
     pending-upload-expiry: P1D
+    # Storage each user may fill: files, trash and uploads in progress together
+    user-quota-in-bytes: ${USER_QUOTA_IN_BYTES:10737418240}  # 10 GiB
 
 "%dev,prod":
   quarkus:

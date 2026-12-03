@@ -1,16 +1,20 @@
 package com.document.manager.backend.grpc.service;
 
+import com.document.manager.backend.grpc.config.GrpcConfig;
 import com.document.manager.backend.grpc.health.v1.Health;
 import com.document.manager.backend.grpc.health.v1.HealthOuterClass.HealthCheckRequest;
 import com.document.manager.backend.grpc.health.v1.HealthOuterClass.HealthCheckResponse;
+import io.grpc.Status;
 import io.quarkus.grpc.GrpcService;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.jboss.logging.Logger;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Health Check gRPC Service Implementation. Provides health status checks for the gRPC services.
@@ -20,6 +24,20 @@ import java.time.Duration;
 public class HealthService implements Health {
 
   private static final Logger logger = Logger.getLogger(HealthService.class);
+
+  private final int maxWatchStreams;
+  private final Duration maxWatchDuration;
+  private final AtomicInteger openWatchStreams = new AtomicInteger();
+
+  @Inject
+  HealthService(final GrpcConfig config) {
+    this(config.health().maxWatchStreams(), config.health().maxWatchDuration());
+  }
+
+  HealthService(final int maxWatchStreams, final Duration maxWatchDuration) {
+    this.maxWatchStreams = maxWatchStreams;
+    this.maxWatchDuration = maxWatchDuration;
+  }
 
   /**
    * Check the health of the FileInfoService. You can add database checks, external service checks,
@@ -82,6 +100,8 @@ public class HealthService implements Health {
   /**
    * Watch the health status of a specific service. Returns a stream of health check responses that
    * updates periodically.
+   * The stream ends after the configured duration, and is refused (RESOURCE_EXHAUSTED) when too
+   * many are already open.
    *
    * @param request The health check request containing the service name
    * @return A Multi (stream) of health check responses
@@ -92,16 +112,30 @@ public class HealthService implements Health {
 
     final String serviceName = request.getService();
 
-    return Multi.createFrom()
-        .ticks()
-        .every(Duration.ofSeconds(5))
-        .onItem()
-        .transform(
-            tick -> {
-              final HealthCheckResponse.ServingStatus status = HealthService.getServiceStatus(serviceName);
-              logger.debugf("Health watch update for %s: %s", serviceName, status);
-              return HealthCheckResponse.newBuilder().setStatus(status).build();
-            });
+    // Counted on subscription, so that a stream never subscribed to does not hold a slot
+    return Multi.createFrom().deferred(() -> {
+      if (this.openWatchStreams.incrementAndGet() > this.maxWatchStreams) {
+        this.openWatchStreams.decrementAndGet();
+        logger.warnf("Health watch for service %s refused, %d streams already open",
+            serviceName, this.maxWatchStreams);
+        return Multi.createFrom().failure(Status.RESOURCE_EXHAUSTED
+            .withDescription("Too many health watch streams, retry later").asRuntimeException());
+      }
+      return Multi.createFrom()
+          .ticks()
+          .every(Duration.ofSeconds(5))
+          .select()
+          .first(this.maxWatchDuration)
+          .onTermination()
+          .invoke(this.openWatchStreams::decrementAndGet)
+          .onItem()
+          .transform(
+              tick -> {
+                final HealthCheckResponse.ServingStatus status = HealthService.getServiceStatus(serviceName);
+                logger.debugf("Health watch update for %s: %s", serviceName, status);
+                return HealthCheckResponse.newBuilder().setStatus(status).build();
+              });
+    });
   }
 
   /**

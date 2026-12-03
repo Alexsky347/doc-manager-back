@@ -24,6 +24,9 @@ public interface GrpcConfig {
   @Valid
   Shares shares();
 
+  @Valid
+  Health health();
+
   interface Rustfs {
     /**
      * S3 endpoint as reached by the backend.
@@ -77,6 +80,14 @@ public interface GrpcConfig {
      */
     @WithDefault("P1D")
     Duration pendingUploadExpiry();
+
+    /**
+     * Storage each user may fill, in bytes: files, trash and uploads in progress together.
+     * Defaults to 10 GiB.
+     */
+    @Positive
+    @WithDefault("10737418240")
+    long userQuotaInBytes();
   }
 
   interface Thumbnails {
@@ -124,5 +135,20 @@ public interface GrpcConfig {
      */
     @WithDefault("P365D")
     Duration maxLinkValidityDuration();
+  }
+
+  interface Health {
+    /**
+     * Health watch streams open at the same time; clients beyond this are refused.
+     */
+    @Positive
+    @WithDefault("50")
+    int maxWatchStreams();
+
+    /**
+     * How long a health watch stream lasts before the server ends it; clients reconnect.
+     */
+    @WithDefault("PT5M")
+    Duration maxWatchDuration();
   }
 }
