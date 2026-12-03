@@ -10,9 +10,13 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -32,6 +36,8 @@ public class ThumbnailService {
     private final FileCatalog catalog;
     private final GrpcConfig.Thumbnails config;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("thumbnails").factory());
+    // Files queued or being made by the worker: an image asked for twice is made once
+    private final Set<UUID> queued = ConcurrentHashMap.newKeySet();
 
     @Inject
     ThumbnailService(final RustfsService storage, final FileCatalog catalog, final GrpcConfig config) {
@@ -50,18 +56,34 @@ public class ThumbnailService {
      */
     void requestFor(final FileEntity file) {
         if (file.getCategory() == FileCategory.IMAGE) {
-            this.worker.execute(() -> this.make(file));
+            this.submit(file);
         }
     }
 
     @Scheduled(every = "2m", delayed = "1m", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void catchUp() {
-        this.catalog.withoutThumbnail(CATCH_UP_BATCH).forEach(this::make);
+        this.catalog.withoutThumbnail(CATCH_UP_BATCH).forEach(this::submit);
+    }
+
+    /**
+     * Queues the thumbnail of a file, unless it is already queued or being made.
+     */
+    private void submit(final FileEntity file) {
+        if (!this.queued.add(file.getId())) {
+            return;
+        }
+        this.worker.execute(() -> {
+            try {
+                this.make(file);
+            } finally {
+                this.queued.remove(file.getId());
+            }
+        });
     }
 
     /**
      * Stores the thumbnail and records the outcome. A storage failure records nothing, so
-     * that the periodic job tries again.
+     * that the periodic job tries again; a file whose object is missing gets none.
      */
     void make(final FileEntity file) {
         if (file.getSize() > this.config.maxSourceSize()) {
@@ -82,6 +104,10 @@ public class ThumbnailService {
                 // Deleted for good meanwhile
                 this.storage.delete(key);
             }
+        } catch (final NoSuchKeyException e) {
+            log.warn("Thumbnail of file {} not made, its object {} is missing from the storage",
+                    file.getId(), file.getObjectKey(), e);
+            this.catalog.setThumbnail(file.getId(), ThumbnailState.NONE);
         } catch (final SdkException e) {
             log.warn("Thumbnail of file {} not made, the storage failed; will retry", file.getId(), e);
         } catch (final IOException | RuntimeException e) {

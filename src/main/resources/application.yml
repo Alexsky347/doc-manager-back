@@ -10,7 +10,6 @@ quarkus:
         port: ${GRPC_PORT:9100}
     server:
       use-separate-server: false
-      enable-reflection-service: true
 
   # HTTP server configuration
   http:

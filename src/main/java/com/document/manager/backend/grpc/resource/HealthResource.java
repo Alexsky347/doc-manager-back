@@ -38,7 +38,7 @@ public class HealthResource {
   @Path("/check")
   public Uni<HealthResponse> checkHealth(@QueryParam("service") final String service) {
 
-    logger.infof(
+    logger.debugf(
         "HTTP health check request for service: %s", service != null ? service : "overall");
 
     final String serviceName = service != null ? service : "";
@@ -60,7 +60,7 @@ public class HealthResource {
   @GET
   @Path("/live")
   public String liveness() {
-    logger.info("Liveness probe called");
+    logger.debug("Liveness probe called");
     return "{\"status\": \"UP\"}";
   }
 
@@ -75,7 +75,7 @@ public class HealthResource {
   @GET
   @Path("/ready")
   public String readiness() {
-    logger.info("Readiness probe called");
+    logger.debug("Readiness probe called");
     return "{\"status\": \"READY\"}";
   }
 

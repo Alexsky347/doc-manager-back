@@ -264,12 +264,8 @@ public class FileInfoService implements FileService {
     @Override
     public Uni<FileOperationResponse> emptyTrash(final EmptyTrashRequest request) {
         return respond("Empty trash", () -> {
-            final String owner = this.getUsername();
-            final List<FileEntity> trash = this.catalog.trashOf(owner);
-            trash.forEach(this.maintenance::purge);
-            final List<FolderEntity> trashedFolders = this.folders.trashOf(owner);
-            trashedFolders.forEach(folder -> this.maintenance.purgeFolder(folder.getId()));
-            return result(true, (trash.size() + trashedFolders.size()) + " item(s) deleted for good");
+            final int purged = this.maintenance.emptyTrash(this.getUsername());
+            return result(true, purged + " item(s) deleted for good");
         }, FileInfoService::failed);
     }
 
@@ -502,7 +498,8 @@ public class FileInfoService implements FileService {
         return respond("Share", () -> {
             final UUID fileId = FileCatalog.parseUuid(request.getFileUuid())
                     .orElseThrow(() -> new CatalogException(NOT_FOUND));
-            final Duration validity = request.getExpiresInDays() > 0 ? Duration.ofDays(request.getExpiresInDays()) : null;
+            final Duration validity = request.getExpiresInDays() != 0
+                    ? Duration.ofDays(request.getExpiresInDays()) : null;
             final ShareLinkEntity link = this.shares.create(this.getUsername(), fileId, validity, request.getPassword());
             return CreateShareLinkResponse.newBuilder()
                     .setSuccess(true)

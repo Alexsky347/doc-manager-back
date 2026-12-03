@@ -87,6 +87,23 @@ public class FileMaintenance {
     }
 
     /**
+     * Deletes for good what {@code owner} has in the trash, files by batches.
+     *
+     * @return how many files and folders were deleted (a folder counts for one, whatever it holds)
+     */
+    int emptyTrash(final String owner) {
+        int purged = 0;
+        List<FileEntity> batch;
+        while (!(batch = this.catalog.trashOf(owner)).isEmpty()) {
+            batch.forEach(this::purge);
+            purged += batch.size();
+        }
+        final List<FolderEntity> trashedFolders = this.folders.trashOf(owner);
+        trashedFolders.forEach(folder -> this.purgeFolder(folder.getId()));
+        return purged + trashedFolders.size();
+    }
+
+    /**
      * Deletes a file for good: the object first, so that a failure leaves the row and
      * the next run retries.
      */

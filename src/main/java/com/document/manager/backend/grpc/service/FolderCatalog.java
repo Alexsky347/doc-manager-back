@@ -13,8 +13,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Folder tree of each user. Deleting a folder puts its whole content in the trash with it
@@ -160,9 +163,12 @@ public class FolderCatalog {
         if (this.find(owner, id).isEmpty()) {
             return List.of();
         }
+        final List<UUID> ids = ids(ANCESTORS, "id", id);
+        final Map<UUID, FolderEntity> byId = FolderEntity.<FolderEntity>list("id in ?1", ids).stream()
+                .collect(Collectors.toMap(FolderEntity::getId, Function.identity()));
         final List<FolderEntity> path = new ArrayList<>();
-        for (final UUID folderId : ids(ANCESTORS, "id", id)) {
-            path.add(FolderEntity.findById(folderId));
+        for (final UUID folderId : ids) {
+            path.add(byId.get(folderId));
         }
         Collections.reverse(path);
         return path;

@@ -73,6 +73,21 @@ class FileCatalogTest {
     }
 
     @Test
+    void aCursorDeletedMeanwhileEndsTheList() {
+        for (int i = 0; i < 5; i++) {
+            this.uploaded("alice", "file" + i + ".txt");
+        }
+        final FileCatalog.Page first = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, null, 2));
+        final UUID cursor = first.files().getLast().getId();
+        this.catalog.delete(cursor);
+
+        final FileCatalog.Page next = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, cursor, 2));
+
+        assertTrue(next.files().isEmpty(), "does not start over from the first page");
+        assertFalse(next.hasMore());
+    }
+
+    @Test
     void searchAndCategoryFilterNarrowTheListAndCounts() {
         this.uploaded("alice", "Holiday.jpg");
         this.uploaded("alice", "holiday-plan.pdf");

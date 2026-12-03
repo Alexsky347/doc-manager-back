@@ -3,6 +3,11 @@ quarkus:
   devservices:
     enabled: false
 
+  # Lets tools such as grpcurl list the services; never exposed outside dev
+  grpc:
+    server:
+      enable-reflection-service: true
+
   hibernate-orm:
     log:
       sql: true

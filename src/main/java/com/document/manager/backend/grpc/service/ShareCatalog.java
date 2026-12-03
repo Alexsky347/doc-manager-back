@@ -1,11 +1,13 @@
 package com.document.manager.backend.grpc.service;
 
+import com.document.manager.backend.grpc.config.GrpcConfig;
 import com.document.manager.backend.grpc.entity.FileEntity;
 import com.document.manager.backend.grpc.entity.FileStatus;
 import com.document.manager.backend.grpc.entity.ShareLinkEntity;
 import io.quarkus.panache.common.Sort;
 import jakarta.annotation.Nullable;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import org.apache.commons.lang3.StringUtils;
 
@@ -31,6 +33,12 @@ public class ShareCatalog {
     // Instance field: created when the bean is, at run time. A static one would be built into
     // the native image with a fixed seed.
     private final SecureRandom random = new SecureRandom();
+    private final Duration maxValidity;
+
+    @Inject
+    ShareCatalog(final GrpcConfig config) {
+        this.maxValidity = config.shares().maxLinkValidityDuration();
+    }
 
     String newToken() {
         final byte[] bytes = new byte[TOKEN_BYTES];
@@ -46,7 +54,8 @@ public class ShareCatalog {
     /**
      * Creates a link to a file of {@code owner}.
      *
-     * @param validity null: the link never expires
+     * @param validity null: the link never expires; otherwise positive and at most
+     *                 {@link GrpcConfig.Shares#maxLinkValidityDuration()}
      * @param password blank: no password
      */
     @Transactional
@@ -54,6 +63,10 @@ public class ShareCatalog {
                                   @Nullable final String password) {
         if (shareableFile(owner, fileId).isEmpty()) {
             throw new CatalogException("File not found");
+        }
+        if (validity != null && (!validity.isPositive() || validity.compareTo(this.maxValidity) > 0)) {
+            throw new CatalogException("A link expires after 1 to " + this.maxValidity.toDays()
+                    + " days, or never");
         }
         if (StringUtils.isNotEmpty(password) && password.length() < MIN_PASSWORD_LENGTH) {
             throw new CatalogException("The password must have at least " + MIN_PASSWORD_LENGTH + " characters");

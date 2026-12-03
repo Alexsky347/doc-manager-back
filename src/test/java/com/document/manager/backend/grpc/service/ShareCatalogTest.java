@@ -120,6 +120,19 @@ class ShareCatalogTest {
     }
 
     @Test
+    void aValidityOutsideTheAllowedRangeIsRefused() {
+        final FileEntity file = this.uploaded("alice", "report.pdf");
+
+        assertThrows(CatalogException.class, () -> this.shares.create("alice", file.getId(), Duration.ofDays(366), null));
+        assertThrows(CatalogException.class, () -> this.shares.create("alice", file.getId(), Duration.ofDays(-1), null));
+        // Would overflow the timestamps of PostgreSQL
+        assertThrows(CatalogException.class,
+                () -> this.shares.create("alice", file.getId(), Duration.ofDays(Integer.MAX_VALUE), null));
+        assertNotNull(this.shares.create("alice", file.getId(), Duration.ofDays(365), null).getExpiresAt());
+        assertEquals(1, this.shares.linksOf("alice", file.getId()).size());
+    }
+
+    @Test
     void usageIsComputedPerUserBiggestFirst() {
         this.uploaded("alice", "a.txt");
         final FileEntity trashed = this.uploaded("alice", "b.txt");

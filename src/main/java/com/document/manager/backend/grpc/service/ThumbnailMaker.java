@@ -8,6 +8,7 @@ import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -45,7 +46,7 @@ final class ThumbnailMaker {
      */
     static Optional<byte[]> make(final byte[] source, final int maxSide) throws IOException {
         final BufferedImage image;
-        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(source))) {
+        try (ImageInputStream input = new MemoryCacheImageInputStream(new ByteArrayInputStream(source))) {
             final Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) {
                 return Optional.empty();

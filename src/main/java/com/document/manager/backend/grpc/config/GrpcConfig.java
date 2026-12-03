@@ -118,5 +118,11 @@ public interface GrpcConfig {
     @Positive
     @WithDefault("4")
     int maxConcurrentPasswordChecks();
+
+    /**
+     * Longest validity a link can be given; links that never expire are not concerned.
+     */
+    @WithDefault("P365D")
+    Duration maxLinkValidityDuration();
   }
 }

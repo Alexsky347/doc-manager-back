@@ -138,10 +138,13 @@ public class FileCatalog {
         }
         if (afterId != null) {
             final Optional<FileEntity> cursor = this.find(owner, afterId);
-            if (cursor.isPresent()) {
-                query.append(" and ").append(request.sort().afterCursor());
-                params.and("cursorValue", request.sort().cursorValue(cursor.get())).and("cursorId", afterId);
+            if (cursor.isEmpty()) {
+                // Deleted for good since the previous page: where it stood is unknown, and
+                // starting over would list the first pages again
+                return new Page(List.of(), false);
             }
+            query.append(" and ").append(request.sort().afterCursor());
+            params.and("cursorValue", request.sort().cursorValue(cursor.get())).and("cursorId", afterId);
         }
 
         final List<FileEntity> files = FileEntity.<FileEntity>find(query.toString(),
@@ -241,12 +244,14 @@ public class FileCatalog {
     }
 
     /**
-     * Files deleted on their own (files of a deleted folder go with it).
+     * Files deleted on their own (files of a deleted folder go with it). Bounded batch.
      */
     @Transactional
     public List<FileEntity> trashOf(final String owner) {
-        return FileEntity.list("owner = ?1 and status = ?2 and deletedAt is not null and trashedBy is null",
-                owner, FileStatus.ACTIVE);
+        return FileEntity.<FileEntity>find("owner = ?1 and status = ?2 and deletedAt is not null and trashedBy is null",
+                        owner, FileStatus.ACTIVE)
+                .range(0, PURGE_BATCH - 1)
+                .list();
     }
 
     /**

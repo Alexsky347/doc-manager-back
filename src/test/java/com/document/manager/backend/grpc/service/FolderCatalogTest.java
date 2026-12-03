@@ -70,6 +70,20 @@ class FolderCatalogTest {
     }
 
     @Test
+    void thePathGoesFromTheRootDownToTheFolderInADeepTree() {
+        final List<String> names = List.of("a", "b", "c", "d", "e", "f", "g", "h");
+        UUID parentId = null;
+        for (final String name : names) {
+            // A sibling at each level: only the ancestors are in the path
+            this.folders.create("alice", parentId, name + "-sibling");
+            parentId = this.folders.create("alice", parentId, name).getId();
+        }
+
+        assertEquals(names, this.folders.path("alice", parentId).stream().map(FolderEntity::getName).toList());
+        assertTrue(this.folders.path("bob", parentId).isEmpty(), "only the owner sees the path");
+    }
+
+    @Test
     void namesAreUniqueAmongSiblingsIgnoringCase() {
         this.folders.create("alice", null, "Photos");
 

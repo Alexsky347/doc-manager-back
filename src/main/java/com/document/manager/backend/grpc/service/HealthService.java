@@ -114,7 +114,7 @@ public class HealthService implements Health {
   @RunOnVirtualThread
   @Override
   public Uni<HealthCheckResponse> check(final HealthCheckRequest request) {
-    logger.infof("Health check requested for service: %s", request.getService());
+    logger.debugf("Health check requested for service: %s", request.getService());
 
     try {
       final String serviceName = request.getService();
@@ -122,7 +122,7 @@ public class HealthService implements Health {
 
       final HealthCheckResponse response = HealthCheckResponse.newBuilder().setStatus(status).build();
 
-      logger.infof("Health check response: %s", status);
+      logger.debugf("Health check response: %s", status);
       return Uni.createFrom().item(response);
     } catch (final Exception e) {
       logger.errorf(e, "Error during health check");
