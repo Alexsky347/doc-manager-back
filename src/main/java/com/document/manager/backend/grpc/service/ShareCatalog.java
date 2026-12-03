@@ -27,11 +27,13 @@ public class ShareCatalog {
     /** 256 random bits: the token cannot be guessed. */
     private static final int TOKEN_BYTES = 32;
     private static final int MIN_PASSWORD_LENGTH = 4;
-    private static final SecureRandom RANDOM = new SecureRandom();
+    // Instance field: created when the bean is, at run time. A static one would be built into
+    // the native image with a fixed seed.
+    private final SecureRandom random = new SecureRandom();
 
-    static String newToken() {
+    String newToken() {
         final byte[] bytes = new byte[TOKEN_BYTES];
-        RANDOM.nextBytes(bytes);
+        this.random.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
@@ -58,7 +60,7 @@ public class ShareCatalog {
         final Instant now = Instant.now();
         final ShareLinkEntity link = new ShareLinkEntity();
         link.setId(UUID.randomUUID());
-        link.setToken(newToken());
+        link.setToken(this.newToken());
         link.setOwner(owner);
         link.setFileId(fileId);
         link.setPasswordHash(StringUtils.isEmpty(password) ? null : PasswordHasher.hash(password));

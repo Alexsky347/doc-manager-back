@@ -1,11 +1,14 @@
 package com.document.manager.backend.grpc.exception.data;
 
+import io.quarkus.runtime.annotations.RegisterForReflection;
 import lombok.Getter;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
 
 /** Standard error response format for REST APIs */
+// Serialized by Jackson as an error body: native images need its getters registered
+@RegisterForReflection
 @Setter
 @Getter
 public class EntityResponse {

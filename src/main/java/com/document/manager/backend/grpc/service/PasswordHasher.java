@@ -19,14 +19,14 @@ final class PasswordHasher {
     private static final int ITERATIONS = 600_000;
     private static final int SALT_BYTES = 16;
     private static final int HASH_BITS = 256;
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     private PasswordHasher() {
     }
 
     static String hash(final String password) {
         final byte[] salt = new byte[SALT_BYTES];
-        RANDOM.nextBytes(salt);
+        // Created at run time: a SecureRandom kept in a static field would be built into the
+        // native image with a fixed seed
+        new SecureRandom().nextBytes(salt);
         final Base64.Encoder base64 = Base64.getEncoder();
         return PREFIX + "$" + ITERATIONS + "$" + base64.encodeToString(salt) + "$"
                 + base64.encodeToString(derive(password, salt, ITERATIONS));
