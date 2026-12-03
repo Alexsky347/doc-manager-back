@@ -3,9 +3,12 @@ package com.document.manager.backend.grpc.service;
 import com.document.manager.backend.grpc.entity.FileCategory;
 import com.document.manager.backend.grpc.entity.FileEntity;
 import com.document.manager.backend.grpc.entity.FolderEntity;
+import com.document.manager.backend.grpc.entity.ShareLinkEntity;
 import io.quarkus.example.CreateUploadUrlRequest;
 import io.quarkus.example.CreateFolderRequest;
 import io.quarkus.example.CreateFolderResponse;
+import io.quarkus.example.CreateShareLinkRequest;
+import io.quarkus.example.CreateShareLinkResponse;
 import io.quarkus.example.CreateUploadUrlResponse;
 import io.quarkus.example.EmptyTrashRequest;
 import io.quarkus.example.FileDeleteRequest;
@@ -21,8 +24,13 @@ import io.quarkus.example.GetFileCountsRequest;
 import io.quarkus.example.GetFileCountsResponse;
 import io.quarkus.example.ListUserFilesRequest;
 import io.quarkus.example.ListUserFilesResponse;
+import io.quarkus.example.ListShareLinksResponse;
 import io.quarkus.example.MoveRequest;
 import io.quarkus.example.RenameFolderRequest;
+import io.quarkus.example.ShareLinkInfo;
+import io.quarkus.example.UsageStatsRequest;
+import io.quarkus.example.UsageStatsResponse;
+import io.quarkus.example.UserUsage;
 import io.quarkus.grpc.GrpcService;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.common.annotation.RunOnVirtualThread;
@@ -33,6 +41,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import java.security.Principal;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -57,12 +66,17 @@ public class FileInfoService implements FileService {
     private final RustfsService storage;
     private final FileCatalog catalog;
     private final FolderCatalog folders;
+    private final ShareCatalog shares;
+    private final UsageCatalog usage;
     private final FileMaintenance maintenance;
     private final SecurityIdentity identity;
 
     @Inject
     public FileInfoService(final RustfsService storage, final FileCatalog catalog, final FolderCatalog folders,
+                           final ShareCatalog shares, final UsageCatalog usage,
                            final FileMaintenance maintenance, final SecurityIdentity identity) {
+        this.shares = shares;
+        this.usage = usage;
         this.storage = storage;
         this.catalog = catalog;
         this.folders = folders;
@@ -458,5 +472,87 @@ public class FileInfoService implements FileService {
                     .setTrash((int) counts.trash())
                     .build();
         }, message -> GetFileCountsResponse.getDefaultInstance());
+    }
+
+    private static ShareLinkInfo toShareLinkInfo(final ShareLinkEntity link) {
+        return ShareLinkInfo.newBuilder()
+                .setUuid(link.getId().toString())
+                .setToken(link.getToken())
+                .setCreatedAt(link.getCreatedAt().toEpochMilli())
+                .setExpiresAt(link.getExpiresAt() == null ? 0 : link.getExpiresAt().toEpochMilli())
+                .setHasPassword(link.getPasswordHash() != null)
+                .setDownloadCount(link.getDownloadCount())
+                .setLastAccessAt(link.getLastAccessAt() == null ? 0 : link.getLastAccessAt().toEpochMilli())
+                .build();
+    }
+
+    /**
+     * Creates a public link to a file; anyone with the link can read the file.
+     */
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<CreateShareLinkResponse> createShareLink(final CreateShareLinkRequest request) {
+        return respond("Share", () -> {
+            final UUID fileId = FileCatalog.parseUuid(request.getFileUuid())
+                    .orElseThrow(() -> new CatalogException(NOT_FOUND));
+            final Duration validity = request.getExpiresInDays() > 0 ? Duration.ofDays(request.getExpiresInDays()) : null;
+            final ShareLinkEntity link = this.shares.create(this.getUsername(), fileId, validity, request.getPassword());
+            return CreateShareLinkResponse.newBuilder()
+                    .setSuccess(true)
+                    .setMessage("Link created")
+                    .setLink(toShareLinkInfo(link))
+                    .build();
+        }, message -> CreateShareLinkResponse.newBuilder().setSuccess(false).setMessage(message).build());
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<ListShareLinksResponse> listShareLinks(final FileRef request) {
+        return respond("List links", () -> ListShareLinksResponse.newBuilder()
+                        .setSuccess(true)
+                        .addAllLinks(FileCatalog.parseUuid(request.getUuid())
+                                .map(fileId -> this.shares.linksOf(this.getUsername(), fileId))
+                                .orElse(List.of())
+                                .stream().map(FileInfoService::toShareLinkInfo).toList())
+                        .build(),
+                message -> ListShareLinksResponse.newBuilder().setSuccess(false).setMessage(message).build());
+    }
+
+    @RolesAllowed({USER, ADMIN})
+    @RunOnVirtualThread
+    @Override
+    public Uni<FileOperationResponse> revokeShareLink(final FileRef request) {
+        return respond("Revoke link", () -> FileCatalog.parseUuid(request.getUuid())
+                        .filter(id -> this.shares.revoke(this.getUsername(), id))
+                        .map(id -> result(true, "Link revoked"))
+                        .orElseGet(() -> failed("Link not found")),
+                FileInfoService::failed);
+    }
+
+    /**
+     * Storage used by each user. Administrators only.
+     */
+    @RolesAllowed(ADMIN)
+    @RunOnVirtualThread
+    @Override
+    public Uni<UsageStatsResponse> getUsageStats(final UsageStatsRequest request) {
+        return respond("Usage statistics", () -> {
+            final List<UsageCatalog.UserUsage> users = this.usage.usage();
+            return UsageStatsResponse.newBuilder()
+                    .setSuccess(true)
+                    .setTotalBytes(users.stream().mapToLong(UsageCatalog.UserUsage::totalBytes).sum())
+                    .addAllUsers(users.stream().map(user -> UserUsage.newBuilder()
+                            .setUsername(user.username())
+                            .setFiles(user.files())
+                            .setBytes(user.bytes())
+                            .setTrashFiles(user.trashFiles())
+                            .setTrashBytes(user.trashBytes())
+                            .setFolders(user.folders())
+                            .setShareLinks(user.shareLinks())
+                            .build()).toList())
+                    .build();
+        }, message -> UsageStatsResponse.newBuilder().setSuccess(false).setMessage(message).build());
     }
 }

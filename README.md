@@ -9,6 +9,8 @@ A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3
   - List files with search, filter, pagination, and cursor
   - Folders: create, rename, move (files and folders), breadcrumb; search and type filters look into every folder
   - Trash: deleted files can be restored for 30 days (`TRASH_RETENTION`), then are deleted for good
+  - Public share links: open a file without an account at `/s/<token>`, optional expiry and password, revocable
+  - Admin role: storage used by each user
   - File statistics (counts by type, search-aware)
 - One Compose file for the local environment (PostgreSQL, Keycloak, RustFS, Envoy)
 - JVM or native (GraalVM/Mandrel) container images, built from sources
@@ -25,7 +27,7 @@ A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3
 ```sh
 ./dev.sh init   # creates .env with random secrets (git-ignored)
 ```
-Every setting is read from `.env`, see `.env.example`. The realm import creates a `demo` user (role `user`) whose password is `DEMO_USER_PASSWORD`.
+Every setting is read from `.env`, see `.env.example`. The realm import creates a `demo` user (role `user`) and a `demo-admin` user (roles `user` and `admin`), both with the password `DEMO_USER_PASSWORD`.
 
 The realm is imported only when Keycloak starts on an empty database: after changing `realm-export.json`, run `./dev.sh down -v` (deletes all local data) or apply the change in the admin console.
 

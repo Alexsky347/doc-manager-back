@@ -40,6 +40,7 @@ dependencies {
     testImplementation 'io.quarkus:quarkus-junit5'
     testImplementation 'io.quarkus:quarkus-junit5-mockito'
     testImplementation 'org.mockito:mockito-core'
+    testImplementation 'io.rest-assured:rest-assured'
 
     // Annotation processors
     annotationProcessor 'org.projectlombok:lombok:1.18.42'

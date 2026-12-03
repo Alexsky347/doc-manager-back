@@ -30,6 +30,14 @@ service FileService {
   // Moves a file or a folder; an empty folder_uuid means the root
   rpc MoveFile (MoveRequest) returns (FileOperationResponse);
   rpc MoveFolder (MoveRequest) returns (FileOperationResponse);
+
+  // Public links to a file (opened without an account at /s/<token>)
+  rpc CreateShareLink (CreateShareLinkRequest) returns (CreateShareLinkResponse);
+  rpc ListShareLinks (FileRef) returns (ListShareLinksResponse);
+  rpc RevokeShareLink (FileRef) returns (FileOperationResponse);
+
+  // Admin only: storage used by each user
+  rpc GetUsageStats (UsageStatsRequest) returns (UsageStatsResponse);
 }
 
 message CreateUploadUrlRequest {
@@ -148,4 +156,52 @@ message RenameFolderRequest {
 message MoveRequest {
   string uuid = 1; // file or folder to move
   string folder_uuid = 2; // destination, empty: the root
+}
+
+message ShareLinkInfo {
+  string uuid = 1;
+  string token = 2; // secret part of the public URL
+  int64 created_at = 3; // timestamp in milliseconds
+  int64 expires_at = 4; // timestamp in milliseconds, 0: never
+  bool has_password = 5;
+  int32 download_count = 6;
+  int64 last_access_at = 7; // timestamp in milliseconds, 0: never used
+}
+
+message CreateShareLinkRequest {
+  string file_uuid = 1;
+  int32 expires_in_days = 2; // 0: never expires
+  string password = 3; // empty: no password
+}
+
+message CreateShareLinkResponse {
+  bool success = 1;
+  string message = 2;
+  ShareLinkInfo link = 3;
+}
+
+message ListShareLinksResponse {
+  bool success = 1;
+  string message = 2;
+  repeated ShareLinkInfo links = 3;
+}
+
+message UsageStatsRequest {
+}
+
+message UserUsage {
+  string username = 1;
+  int64 files = 2; // uploaded, outside the trash
+  int64 bytes = 3;
+  int64 trash_files = 4;
+  int64 trash_bytes = 5;
+  int64 folders = 6;
+  int64 share_links = 7;
+}
+
+message UsageStatsResponse {
+  bool success = 1;
+  string message = 2;
+  repeated UserUsage users = 3; // biggest first
+  int64 total_bytes = 4; // files and trash, all users
 }

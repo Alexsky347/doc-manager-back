@@ -45,6 +45,7 @@ services:
     environment:
       ENVOY_UPSTREAM: http://envoy:8081
       STORAGE_UPSTREAM: http://rustfs:9000
+      BACKEND_UPSTREAM: http://backend:8080
     ports:
       - "3000:80"
     depends_on:
