@@ -263,10 +263,14 @@ public class FolderCatalog {
 
     /**
      * Deletes the rows of a folder deleted on its own, of its sub-folders and of the files
-     * trashed with it.
+     * trashed with it. Sub-folders put in the trash on their own before it stay there, with
+     * their content, and move to the root (where restoring them would put them anyway).
+     * Files put in the trash on their own lose their folder the same way (ON DELETE SET NULL).
      */
     @Transactional
     public void delete(final UUID id) {
+        FolderEntity.update("parentId = null where id in ?1 and id <> ?2 and deletedAt is not null and trashedBy is null",
+                ids(SUBTREE, "root", id), id);
         FileEntity.delete("trashedBy", id);
         FolderEntity.deleteById(id); // sub-folders: ON DELETE CASCADE
     }

@@ -74,7 +74,7 @@ class PublicShareResourceTest {
 
     @Test
     void aPasswordProtectedLinkNeedsThePassword() {
-        final String token = this.shareNewFile("secret.pdf", "s3cret");
+        final String token = this.shareNewFile("secret.pdf", "s3cret-pass");
 
         given().when().get("/public/shares/" + token).then()
                 .statusCode(200)
@@ -82,8 +82,8 @@ class PublicShareResourceTest {
         given().contentType(ContentType.JSON).body("{\"password\":\"wrong\"}")
                 .when().post("/public/shares/" + token + "/access").then()
                 .statusCode(403)
-                .body(not(containsString("s3cret")));
-        given().contentType(ContentType.JSON).body("{\"password\":\"s3cret\",\"inline\":true}")
+                .body(not(containsString("s3cret-pass")));
+        given().contentType(ContentType.JSON).body("{\"password\":\"s3cret-pass\",\"inline\":true}")
                 .when().post("/public/shares/" + token + "/access").then()
                 .statusCode(200)
                 .body("url", containsString("inline"));

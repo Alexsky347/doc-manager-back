@@ -8,7 +8,9 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.zip.CRC32;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -109,5 +111,45 @@ class ThumbnailMakerTest {
         assertEquals(1, ThumbnailMaker.exifOrientation(jpegWithOrientation(42, true)));
         final byte[] truncated = jpegWithOrientation(6, true);
         assertEquals(1, ThumbnailMaker.exifOrientation(java.util.Arrays.copyOf(truncated, 12)));
+    }
+
+    /**
+     * PNG made of its header only: it declares the size without the pixels.
+     */
+    private static byte[] pngHeader(final int width, final int height) {
+        final ByteBuffer header = ByteBuffer.allocate(13)
+                .putInt(width)
+                .putInt(height)
+                .put((byte) 16) // bit depth
+                .put((byte) 6) // RGBA
+                .put((byte) 0)
+                .put((byte) 0)
+                .put((byte) 0);
+        final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        bytes.writeBytes(new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'});
+        bytes.writeBytes(pngChunk("IHDR", header.array()));
+        bytes.writeBytes(pngChunk("IEND", new byte[0]));
+        return bytes.toByteArray();
+    }
+
+    private static byte[] pngChunk(final String type, final byte[] data) {
+        final byte[] typeBytes = type.getBytes(StandardCharsets.US_ASCII);
+        final CRC32 crc = new CRC32();
+        crc.update(typeBytes);
+        crc.update(data);
+        return ByteBuffer.allocate(12 + data.length)
+                .putInt(data.length)
+                .put(typeBytes)
+                .put(data)
+                .putInt((int) crc.getValue())
+                .array();
+    }
+
+    @Test
+    void make_WhenOneSideIsOverMaxSide_ExpectNoThumbnail() throws IOException {
+        // 100,000 pixels in all, but one row of 100,000 16-bit RGBA pixels would need 800 KB per
+        // row: decoders allocate rows before subsampling
+        assertTrue(ThumbnailMaker.make(pngHeader(ThumbnailMaker.MAX_SIDE + 1, 1), 640).isEmpty());
+        assertTrue(ThumbnailMaker.make(pngHeader(1, ThumbnailMaker.MAX_SIDE + 1), 640).isEmpty());
     }
 }

@@ -21,6 +21,9 @@ public interface GrpcConfig {
   @Valid
   Thumbnails thumbnails();
 
+  @Valid
+  Shares shares();
+
   interface Rustfs {
     /**
      * S3 endpoint as reached by the backend.
@@ -90,5 +93,30 @@ public interface GrpcConfig {
     @Positive
     @WithDefault("52428800")
     long maxSourceSize();
+  }
+
+  interface Shares {
+    /**
+     * Wrong passwords accepted for one link before it refuses any attempt for
+     * {@link #passwordLockoutDuration()}.
+     */
+    @Positive
+    @WithDefault("10")
+    int maxPasswordFailures();
+
+    /**
+     * How long a link refuses password attempts once {@link #maxPasswordFailures()} is reached,
+     * counted from its first wrong password.
+     */
+    @WithDefault("PT15M")
+    Duration passwordLockoutDuration();
+
+    /**
+     * Password checks run at the same time, all links together. Each one is CPU-heavy on
+     * purpose; visitors beyond this are told to retry.
+     */
+    @Positive
+    @WithDefault("4")
+    int maxConcurrentPasswordChecks();
   }
 }

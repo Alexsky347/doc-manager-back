@@ -29,6 +29,8 @@ final class ThumbnailMaker {
 
     // Beyond this, the image is not decoded at all (a few bytes can claim huge dimensions)
     static final long MAX_PIXELS = 200_000_000L;
+    // Decoders allocate whole rows before subsampling: a very long side alone exhausts memory
+    static final int MAX_SIDE = 30_000;
     private static final float JPEG_QUALITY = 0.82f;
     private static final int EXIF_ORIENTATION_TAG = 0x0112;
 
@@ -53,7 +55,7 @@ final class ThumbnailMaker {
                 reader.setInput(input, true, true);
                 final int width = reader.getWidth(0);
                 final int height = reader.getHeight(0);
-                if ((long) width * height > MAX_PIXELS) {
+                if (width > MAX_SIDE || height > MAX_SIDE || (long) width * height > MAX_PIXELS) {
                     return Optional.empty();
                 }
                 // Decode at about twice the target size: enough for a smooth downscale

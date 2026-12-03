@@ -87,6 +87,12 @@ public class ThumbnailService {
         } catch (final IOException | RuntimeException e) {
             log.warn("Thumbnail of file {} ({}) not made, the image cannot be read", file.getId(), file.getFilename(), e);
             this.catalog.setThumbnail(file.getId(), ThumbnailState.NONE);
+        } catch (final OutOfMemoryError e) {
+            // The decoded image is unreachable once here, so its memory can be reclaimed.
+            // Recorded so that the periodic job does not decode it again.
+            log.error("Thumbnail of file {} ({}, {} bytes) not made, decoding the image needs too much memory",
+                    file.getId(), file.getFilename(), file.getSize(), e);
+            this.catalog.setThumbnail(file.getId(), ThumbnailState.NONE);
         }
     }
 

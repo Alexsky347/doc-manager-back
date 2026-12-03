@@ -18,11 +18,13 @@ public class ShareAccess {
 
     private final ShareCatalog shares;
     private final RustfsService storage;
+    private final ShareAttempts attempts;
 
     @Inject
-    ShareAccess(final ShareCatalog shares, final RustfsService storage) {
+    ShareAccess(final ShareCatalog shares, final RustfsService storage, final ShareAttempts attempts) {
         this.shares = shares;
         this.storage = storage;
+        this.attempts = attempts;
     }
 
     private ShareCatalog.SharedFile resolve(final String token) {
@@ -41,10 +43,12 @@ public class ShareAccess {
      * that may be displayed; otherwise a download, which is counted.
      *
      * @throws ForbiddenException wrong or missing password
+     * @throws jakarta.ws.rs.WebApplicationException 429 after too many wrong passwords (see {@link ShareAttempts})
      */
     public String accessUrl(final String token, @Nullable final String password, final boolean inline) {
         final ShareCatalog.SharedFile shared = this.resolve(token);
-        if (!shared.passwordMatches(password)) {
+        if (shared.passwordRequired()
+                && !this.attempts.check(shared.link().getId(), () -> shared.passwordMatches(password))) {
             throw new ForbiddenException("Wrong password");
         }
         if (!inline) {

@@ -26,7 +26,8 @@ public class ShareCatalog {
 
     /** 256 random bits: the token cannot be guessed. */
     private static final int TOKEN_BYTES = 32;
-    private static final int MIN_PASSWORD_LENGTH = 4;
+    private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MAX_PASSWORD_LENGTH = 128;
     // Instance field: created when the bean is, at run time. A static one would be built into
     // the native image with a fixed seed.
     private final SecureRandom random = new SecureRandom();
@@ -56,6 +57,9 @@ public class ShareCatalog {
         }
         if (StringUtils.isNotEmpty(password) && password.length() < MIN_PASSWORD_LENGTH) {
             throw new CatalogException("The password must have at least " + MIN_PASSWORD_LENGTH + " characters");
+        }
+        if (password != null && password.length() > MAX_PASSWORD_LENGTH) {
+            throw new CatalogException("The password must have at most " + MAX_PASSWORD_LENGTH + " characters");
         }
         final Instant now = Instant.now();
         final ShareLinkEntity link = new ShareLinkEntity();

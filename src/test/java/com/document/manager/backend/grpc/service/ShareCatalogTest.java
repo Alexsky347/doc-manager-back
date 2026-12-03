@@ -92,15 +92,16 @@ class ShareCatalogTest {
     @Test
     void passwordsAreHashedAndChecked() {
         final FileEntity file = this.uploaded("alice", "report.pdf");
-        final ShareLinkEntity link = this.shares.create("alice", file.getId(), null, "s3cret");
+        final ShareLinkEntity link = this.shares.create("alice", file.getId(), null, "s3cret-pass");
 
-        assertFalse(link.getPasswordHash().contains("s3cret"));
+        assertFalse(link.getPasswordHash().contains("s3cret-pass"));
         final ShareCatalog.SharedFile shared = this.shares.resolve(link.getToken()).orElseThrow();
         assertTrue(shared.passwordRequired());
-        assertTrue(shared.passwordMatches("s3cret"));
+        assertTrue(shared.passwordMatches("s3cret-pass"));
         assertFalse(shared.passwordMatches("wrong"));
         assertFalse(shared.passwordMatches(null));
         assertThrows(CatalogException.class, () -> this.shares.create("alice", file.getId(), null, "abc"));
+        assertThrows(CatalogException.class, () -> this.shares.create("alice", file.getId(), null, "x".repeat(129)));
     }
 
     @Test

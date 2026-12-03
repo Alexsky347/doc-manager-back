@@ -165,6 +165,29 @@ class FolderCatalogTest {
     }
 
     @Test
+    void delete_WhenASubFolderWasTrashedBeforeIt_ExpectSubFolderKeptInTheTrashAtTheRoot() {
+        final FolderEntity work = this.folders.create("alice", null, "Work");
+        final FolderEntity reports = this.folders.create("alice", work.getId(), "Reports");
+        final FileEntity q1 = this.uploaded(reports.getId(), "q1.txt");
+        this.folders.trash("alice", reports.getId());
+        this.folders.trash("alice", work.getId());
+
+        assertTrue(this.folders.filesTrashedWith(work.getId()).isEmpty());
+        this.folders.delete(work.getId());
+
+        final FolderEntity kept = this.folders.find("alice", reports.getId()).orElseThrow();
+        assertTrue(kept.isTrashed());
+        assertNull(kept.getParentId());
+        assertEquals(List.of("Reports"), this.folders.trashOf("alice").stream().map(FolderEntity::getName).toList());
+        assertEquals(reports.getId(), QuarkusTransaction.requiringNew()
+                .call(() -> FileEntity.<FileEntity>findById(q1.getId()).getTrashedBy()));
+
+        assertTrue(this.folders.restore("alice", reports.getId()));
+        assertEquals(List.of("Reports"), this.folderNames(null));
+        assertEquals(List.of("q1.txt"), this.filesIn(reports.getId()));
+    }
+
+    @Test
     void filesMoveBetweenFoldersOfTheirOwnerOnly() {
         final FolderEntity work = this.folders.create("alice", null, "Work");
         final FolderEntity bobs = this.folders.create("bob", null, "Bob");
