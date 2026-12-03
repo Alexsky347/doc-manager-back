@@ -2,6 +2,7 @@ package com.document.manager.backend.grpc.service;
 
 import com.document.manager.backend.grpc.entity.FileCategory;
 import com.document.manager.backend.grpc.entity.FileEntity;
+import com.document.manager.backend.grpc.entity.FolderEntity;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
@@ -28,11 +29,14 @@ class FileCatalogTest {
 
     @BeforeEach
     void cleanDatabase() {
-        QuarkusTransaction.requiringNew().run(() -> FileEntity.deleteAll());
+        QuarkusTransaction.requiringNew().run(() -> {
+            FileEntity.deleteAll();
+            FolderEntity.deleteAll();
+        });
     }
 
     private FileEntity uploaded(final String owner, final String filename) {
-        final FileEntity file = this.catalog.createPending(owner, filename, 10, "application/octet-stream");
+        final FileEntity file = this.catalog.createPending(owner, null, filename, 10, "application/octet-stream");
         this.catalog.activate(file.getId());
         return file;
     }
@@ -43,9 +47,9 @@ class FileCatalogTest {
 
     @Test
     void pendingUploadsAreNotListed() {
-        this.catalog.createPending("alice", "not-yet.pdf", 10, "application/pdf");
+        this.catalog.createPending("alice", null, "not-yet.pdf", 10, "application/pdf");
 
-        assertTrue(this.catalog.list("alice", false, null, null, null, 20).files().isEmpty());
+        assertTrue(this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, null, 20)).files().isEmpty());
         assertEquals(0, this.catalog.count("alice", null).total());
     }
 
@@ -55,10 +59,10 @@ class FileCatalogTest {
             this.uploaded("alice", "file" + i + ".txt");
         }
 
-        final FileCatalog.Page first = this.catalog.list("alice", false, null, null, null, 2);
+        final FileCatalog.Page first = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, null, 2));
         final UUID cursor = first.files().getLast().getId();
-        final FileCatalog.Page second = this.catalog.list("alice", false, null, null, cursor, 2);
-        final FileCatalog.Page third = this.catalog.list("alice", false, null, null, second.files().getLast().getId(), 2);
+        final FileCatalog.Page second = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, cursor, 2));
+        final FileCatalog.Page third = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, second.files().getLast().getId(), 2));
 
         assertTrue(first.hasMore());
         assertTrue(second.hasMore());
@@ -74,11 +78,11 @@ class FileCatalogTest {
         this.uploaded("alice", "100%_done.txt");
 
         assertEquals(List.of("holiday-plan.pdf", "Holiday.jpg"),
-                names(this.catalog.list("alice", false, "HOLIDAY", null, null, 20)));
+                names(this.catalog.list("alice", new FileCatalog.FileQuery(false, "HOLIDAY", null, null, null, 20))));
         assertEquals(List.of("Holiday.jpg"),
-                names(this.catalog.list("alice", false, null, FileCategory.IMAGE, null, 20)));
+                names(this.catalog.list("alice", new FileCatalog.FileQuery(false, null, FileCategory.IMAGE, null, null, 20))));
         // % and _ are searched literally
-        assertEquals(List.of("100%_done.txt"), names(this.catalog.list("alice", false, "%_", null, null, 20)));
+        assertEquals(List.of("100%_done.txt"), names(this.catalog.list("alice", new FileCatalog.FileQuery(false, "%_", null, null, null, 20))));
 
         final FileCatalog.Counts counts = this.catalog.count("alice", "holiday");
         assertEquals(2, counts.total());
@@ -93,12 +97,12 @@ class FileCatalogTest {
 
         assertTrue(this.catalog.setTrashed("alice", file.getId(), true));
         assertFalse(this.catalog.setTrashed("alice", file.getId(), true), "already in the trash");
-        assertEquals(List.of("keep.txt"), names(this.catalog.list("alice", false, null, null, null, 20)));
-        assertEquals(List.of("draft.txt"), names(this.catalog.list("alice", true, null, null, null, 20)));
+        assertEquals(List.of("keep.txt"), names(this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, null, 20))));
+        assertEquals(List.of("draft.txt"), names(this.catalog.list("alice", new FileCatalog.FileQuery(true, null, null, null, null, 20))));
         assertEquals(1, this.catalog.count("alice", null).trash());
 
         assertTrue(this.catalog.setTrashed("alice", file.getId(), false));
-        assertEquals(2, this.catalog.list("alice", false, null, null, null, 20).files().size());
+        assertEquals(2, this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, null, 20)).files().size());
     }
 
     @Test
@@ -108,14 +112,14 @@ class FileCatalogTest {
         assertTrue(this.catalog.find("bob", file.getId()).isEmpty());
         assertFalse(this.catalog.rename("bob", file.getId(), "mine.txt"));
         assertFalse(this.catalog.setTrashed("bob", file.getId(), true));
-        assertTrue(this.catalog.list("bob", false, null, null, null, 20).files().isEmpty());
+        assertTrue(this.catalog.list("bob", new FileCatalog.FileQuery(false, null, null, null, null, 20)).files().isEmpty());
     }
 
     @Test
     void expiredTrashAndStaleUploadsAreSelectedForPurge() {
         final FileEntity old = this.uploaded("alice", "old.txt");
         final FileEntity recent = this.uploaded("alice", "recent.txt");
-        final FileEntity stale = this.catalog.createPending("alice", "never-sent.txt", 10, "text/plain");
+        final FileEntity stale = this.catalog.createPending("alice", null, "never-sent.txt", 10, "text/plain");
         this.catalog.setTrashed("alice", old.getId(), true);
         this.catalog.setTrashed("alice", recent.getId(), true);
 
@@ -135,7 +139,7 @@ class FileCatalogTest {
         this.catalog.importObject(key, 42, uploadedAt);
         this.catalog.importObject(key, 42, uploadedAt);
 
-        final List<FileEntity> files = this.catalog.list("alice", false, null, null, null, 20).files();
+        final List<FileEntity> files = this.catalog.list("alice", new FileCatalog.FileQuery(false, null, null, null, null, 20)).files();
         assertEquals(1, files.size());
         assertEquals(UUID.fromString("123e4567-e89b-12d3-a456-426614174000"), files.getFirst().getId());
         assertEquals("scan.pdf", files.getFirst().getFilename());

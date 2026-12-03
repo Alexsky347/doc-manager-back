@@ -58,9 +58,17 @@ public class FileEntity extends PanacheEntityBase {
   @Column(name = "updated_at", nullable = false)
   private Instant updatedAt;
 
+  /** Folder containing the file; null at the root. */
+  @Column(name = "folder_id")
+  private UUID folderId;
+
   /** Set when the file is in the trash. */
   @Column(name = "deleted_at")
   private Instant deletedAt;
+
+  /** Folder whose deletion trashed this file; null when trashed on its own. */
+  @Column(name = "trashed_by")
+  private UUID trashedBy;
 
   public boolean isTrashed() {
     return this.deletedAt != null;

@@ -7,6 +7,7 @@ A Java 25 / Quarkus backend for secure file management using gRPC and RustFS (S3
 - gRPC API for file operations:
   - Upload and download through presigned URLs (up to 5 GiB), delete, rename
   - List files with search, filter, pagination, and cursor
+  - Folders: create, rename, move (files and folders), breadcrumb; search and type filters look into every folder
   - Trash: deleted files can be restored for 30 days (`TRASH_RETENTION`), then are deleted for good
   - File statistics (counts by type, search-aware)
 - One Compose file for the local environment (PostgreSQL, Keycloak, RustFS, Envoy)

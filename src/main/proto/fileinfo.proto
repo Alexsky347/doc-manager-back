@@ -20,12 +20,23 @@ service FileService {
   rpc RenameFile (FileRenameRequest) returns (FileOperationResponse);
   rpc ListUserFiles (ListUserFilesRequest) returns (ListUserFilesResponse);
   rpc GetFileCounts (GetFileCountsRequest) returns (GetFileCountsResponse);
+
+  // Folders. Deleting a folder puts its whole content in the trash with it.
+  rpc CreateFolder (CreateFolderRequest) returns (CreateFolderResponse);
+  rpc RenameFolder (RenameFolderRequest) returns (FileOperationResponse);
+  rpc DeleteFolder (FileRef) returns (FileOperationResponse);
+  rpc RestoreFolder (FileRef) returns (FileOperationResponse);
+  rpc PurgeFolder (FileRef) returns (FileOperationResponse);
+  // Moves a file or a folder; an empty folder_uuid means the root
+  rpc MoveFile (MoveRequest) returns (FileOperationResponse);
+  rpc MoveFolder (MoveRequest) returns (FileOperationResponse);
 }
 
 message CreateUploadUrlRequest {
   string filename = 1;
   int64 size = 2; // bytes, signed: the PUT must send exactly this Content-Length
   string content_type = 3; // signed: the PUT must send exactly this Content-Type
+  string folder_uuid = 4; // destination folder, empty: the root
 }
 
 message CreateUploadUrlResponse {
@@ -76,6 +87,7 @@ message ListUserFilesRequest {
   string last_uuid = 4; // Cursor for pagination - last UUID from previous page
   int32 limit = 5; // Number of items per page (default: 20)
   bool trash = 6; // true: list the files in the trash
+  string folder_uuid = 7; // folder to list, empty: the root (ignored with search, filter or trash)
 }
 
 message FileInfo {
@@ -86,6 +98,7 @@ message FileInfo {
   string file_url = 5;
   string uuid = 6;
   int64 deleted_at = 7; // timestamp in milliseconds, 0 when not in the trash
+  string folder_uuid = 8; // empty at the root
 }
 
 message ListUserFilesResponse {
@@ -93,6 +106,8 @@ message ListUserFilesResponse {
   string message = 2;
   repeated FileInfo files = 3;
   bool has_more = 4; // Indicates if there are more files to load
+  repeated FolderInfo folders = 5; // sub-folders (or trashed folders), on the first page only
+  repeated FolderInfo path = 6; // from the root down to the listed folder
 }
 
 message GetFileCountsRequest {
@@ -104,4 +119,33 @@ message GetFileCountsResponse {
   int32 images = 2;
   int32 documents = 3;
   int32 trash = 4; // files in the trash (search applied)
+}
+
+message FolderInfo {
+  string uuid = 1;
+  string name = 2;
+  string parent_uuid = 3; // empty at the root
+  int64 created_at = 4; // timestamp in milliseconds
+  int64 deleted_at = 5; // timestamp in milliseconds, 0 when not in the trash
+}
+
+message CreateFolderRequest {
+  string name = 1;
+  string parent_uuid = 2; // empty: at the root
+}
+
+message CreateFolderResponse {
+  bool success = 1;
+  string message = 2;
+  FolderInfo folder = 3;
+}
+
+message RenameFolderRequest {
+  string uuid = 1;
+  string name = 2;
+}
+
+message MoveRequest {
+  string uuid = 1; // file or folder to move
+  string folder_uuid = 2; // destination, empty: the root
 }
