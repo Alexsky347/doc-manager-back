@@ -302,7 +302,8 @@ public class FileInfoService implements FileService {
             final UUID folderId = this.optionalFolder(owner, request.getFolderUuid());
             final UUID afterId = FileCatalog.parseUuid(request.getLastUuid()).orElse(null);
             final FileCatalog.FileQuery query = new FileCatalog.FileQuery(request.getTrash(), request.getSearch(),
-                    FileCategory.fromFilter(request.getFilter()), folderId, afterId, limit);
+                    FileCategory.fromFilter(request.getFilter()), folderId, afterId, limit,
+                    FileSort.fromRequest(request.getSort()));
             final FileCatalog.Page page = this.catalog.list(owner, query);
 
             final ListUserFilesResponse.Builder response = ListUserFilesResponse.newBuilder()
