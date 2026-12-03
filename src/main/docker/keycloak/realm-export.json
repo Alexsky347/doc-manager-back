@@ -511,6 +511,26 @@
         "default-roles-doc-manager-realme",
         "user"
       ]
+    },
+    {
+      "username": "demo-admin",
+      "email": "demo-admin@doc-manager.local",
+      "firstName": "Demo",
+      "lastName": "Admin",
+      "emailVerified": true,
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "default-roles-doc-manager-realme",
+        "user",
+        "admin"
+      ]
     }
   ],
   "scopeMappings": [
