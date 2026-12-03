@@ -108,6 +108,7 @@ message FileInfo {
   string uuid = 6;
   int64 deleted_at = 7; // timestamp in milliseconds, 0 when not in the trash
   string folder_uuid = 8; // empty at the root
+  string thumbnail_url = 9; // small JPEG preview of an image, empty while there is none
 }
 
 message ListUserFilesResponse {

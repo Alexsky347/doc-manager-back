@@ -28,6 +28,8 @@ dependencies {
     implementation 'org.flywaydb:flyway-database-postgresql'
     implementation 'io.quarkus:quarkus-scheduler'
     implementation 'io.quarkus:quarkus-oidc'
+    // Image decoding and drawing (thumbnails), also in the native executable
+    implementation 'io.quarkus:quarkus-awt'
 
     // Utility dependencies
     implementation 'org.projectlombok:lombok:1.18.42'

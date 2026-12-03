@@ -70,6 +70,11 @@ public class FileEntity extends PanacheEntityBase {
   @Column(name = "trashed_by")
   private UUID trashedBy;
 
+  /** Thumbnail of an image; null while not made yet. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "thumbnail")
+  private ThumbnailState thumbnail;
+
   public boolean isTrashed() {
     return this.deletedAt != null;
   }

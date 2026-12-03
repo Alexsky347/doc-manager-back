@@ -17,13 +17,16 @@ RUN ./gradlew --no-daemon dependencies > /dev/null
 COPY --chown=quarkus:quarkus src src
 RUN ./gradlew --no-daemon build -x test -Dquarkus.native.enabled=true -Dquarkus.package.jar.enabled=false
 
-# Minimal UBI 9 image tuned for Quarkus native executables
-FROM quay.io/quarkus/ubi9-quarkus-micro-image:2.0
+# Minimal UBI 9 image, plus the font libraries that image decoding (AWT) loads
+FROM registry.access.redhat.com/ubi9/ubi-minimal:9.7
+RUN microdnf install -y freetype fontconfig && microdnf clean all
 WORKDIR /work/
 RUN chown 1001 /work \
     && chmod "g+rwX" /work \
     && chown 1001:root /work
 COPY --from=build --chown=1001:root --chmod=0755 /project/build/*-runner /work/application
+# AWT native libraries, loaded from next to the executable
+COPY --from=build --chown=1001:root /project/build/*.so /work/
 
 EXPOSE 8080
 USER 1001

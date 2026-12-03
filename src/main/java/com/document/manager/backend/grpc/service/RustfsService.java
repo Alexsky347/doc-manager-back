@@ -8,6 +8,7 @@ import jakarta.inject.Inject;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -32,6 +33,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -47,6 +49,8 @@ import java.util.function.Consumer;
 @Slf4j
 public class RustfsService {
 
+    // Thumbnails are kept apart from the users' folders ("owner/id"): never imported as files
+    static final String THUMBNAIL_PREFIX = ".thumbnails/";
     private static final int UUID_LENGTH = 36;
     private static final int MAX_FILENAME_LENGTH = 200;
 
@@ -226,6 +230,28 @@ public class RustfsService {
         } catch (final NoSuchKeyException e) {
             return OptionalLong.empty();
         }
+    }
+
+    static String thumbnailKey(final UUID fileId) {
+        return THUMBNAIL_PREFIX + fileId + ".jpg";
+    }
+
+    /**
+     * Whole content of an object, for files small enough to be held in memory.
+     */
+    byte[] read(final String objectKey) {
+        return this.s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                .bucket(this.bucket)
+                .key(objectKey)
+                .build()).asByteArray();
+    }
+
+    void write(final String objectKey, final byte[] content, final String contentType) {
+        this.s3Client.putObject(PutObjectRequest.builder()
+                .bucket(this.bucket)
+                .key(objectKey)
+                .contentType(contentType)
+                .build(), RequestBody.fromBytes(content));
     }
 
     void delete(final String objectKey) {

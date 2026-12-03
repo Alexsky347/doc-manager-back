@@ -69,18 +69,21 @@ public class FileInfoService implements FileService {
     private final ShareCatalog shares;
     private final UsageCatalog usage;
     private final FileMaintenance maintenance;
+    private final ThumbnailService thumbnails;
     private final SecurityIdentity identity;
 
     @Inject
     public FileInfoService(final RustfsService storage, final FileCatalog catalog, final FolderCatalog folders,
                            final ShareCatalog shares, final UsageCatalog usage,
-                           final FileMaintenance maintenance, final SecurityIdentity identity) {
+                           final FileMaintenance maintenance, final ThumbnailService thumbnails,
+                           final SecurityIdentity identity) {
         this.shares = shares;
         this.usage = usage;
         this.storage = storage;
         this.catalog = catalog;
         this.folders = folders;
         this.maintenance = maintenance;
+        this.thumbnails = thumbnails;
         this.identity = identity;
     }
 
@@ -193,6 +196,7 @@ public class FileInfoService implements FileService {
                 return failed("The received file does not have the announced size");
             }
             this.catalog.activate(file.getId());
+            this.thumbnails.requestFor(file);
             return result(true, "File uploaded");
         }, FileInfoService::failed);
     }
@@ -454,6 +458,7 @@ public class FileInfoService implements FileService {
                 .setFileUrl(this.storage.presignDownload(file.getObjectKey(), file.getFilename(), false))
                 .setDeletedAt(file.isTrashed() ? file.getDeletedAt().toEpochMilli() : 0)
                 .setFolderUuid(file.getFolderId() == null ? "" : file.getFolderId().toString())
+                .setThumbnailUrl(this.thumbnails.url(file).orElse(""))
                 .build();
     }
 
