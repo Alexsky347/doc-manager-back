@@ -32,7 +32,7 @@ dependencies {
     implementation 'io.quarkus:quarkus-awt'
 
     // Utility dependencies
-    implementation 'org.projectlombok:lombok:1.18.42'
+    implementation 'org.projectlombok:lombok:1.18.48'
     implementation 'org.apache.commons:commons-lang3'
     // S3 client for RustFS (any S3-compatible storage), native-image friendly
     implementation 'io.quarkiverse.amazonservices:quarkus-amazon-s3'
@@ -45,7 +45,7 @@ dependencies {
     testImplementation 'io.rest-assured:rest-assured'
 
     // Annotation processors
-    annotationProcessor 'org.projectlombok:lombok:1.18.42'
+    annotationProcessor 'org.projectlombok:lombok:1.18.48'
 }
 
 group 'com.drive.backend'
